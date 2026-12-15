@@ -19,8 +19,10 @@ final class Cart {
 			return '';
 		}
 		$url = plugin_dir_url( PLUGIN_FILE ) . 'assets/cart.';
-		wp_enqueue_style( 'oac-cart', $url . 'css', array(), VERSION );
-		wp_enqueue_script( 'oac-cart', $url . 'js', array(), VERSION, true );
+		$css = plugin_dir_path( PLUGIN_FILE ) . 'assets/cart.css';
+		$js = plugin_dir_path( PLUGIN_FILE ) . 'assets/cart.js';
+		wp_enqueue_style( 'oac-cart', $url . 'css', array(), filemtime( $css ) ?: null );
+		wp_enqueue_script( 'oac-cart', $url . 'js', array(), filemtime( $js ) ?: null, true );
 		$covers = array();
 		foreach ( Mappings::all() as $key => $row ) {
 			$post = (int) ( $row['post'] ?? 0 );

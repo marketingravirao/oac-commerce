@@ -77,18 +77,7 @@
 			if (cart.student?.verified) line(key, true);
 		});
 		if (!cart.student?.verified && keys.length) {
-			const selected = part('div', 'auth-selection');
-			selected.append(part('p', 'eyebrow', 'Selected courses'));
-			keys.forEach((key) => {
-				const course = cart.courses[key];
-				const chip = part('span', 'selected-chip', course?.name || key);
-				const remove = button('Remove', 'remove', key);
-				remove.className = 'oc-remove-chip';
-				const row = part('div', 'selected-row');
-				row.append(chip, remove);
-				selected.append(row);
-			});
-			list.append(selected);
+			keys.forEach((key) => line(key, true));
 		}
 		const available = Object.keys(cart.courses).filter((key) => !keys.includes(key));
 		if (available.length) {
