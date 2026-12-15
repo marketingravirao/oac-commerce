@@ -5,7 +5,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class Config {
 	private const HOST = 'staging.onlineastrologyclasses.com';
-	private const OPTION = 'oac_commerce_ids';
+	public const OPTION = 'oac_commerce_ids';
 	private const EMPTY_IDS = array(
 		'location_id' => '',
 		'store_id'    => '',

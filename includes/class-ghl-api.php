@@ -7,6 +7,11 @@ final class GHL_API {
 	private const LOCATION_VERSION = '2021-07-28';
 	private const PAGE_SIZE = 50;
 
+	public static function configured(): bool {
+		$value = defined( 'OAC_GHL_TOKEN' ) ? OAC_GHL_TOKEN : getenv( 'OAC_GHL_TOKEN' );
+		return is_string( $value ) && '' !== trim( $value );
+	}
+
 	public static function test_location(): string {
 		$id = Config::ids()['location_id'];
 		$data = self::get( '/locations/' . rawurlencode( $id ), self::LOCATION_VERSION );

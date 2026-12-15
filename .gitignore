@@ -6,3 +6,8 @@ wp-config.php
 *.key
 *.local.php
 *.zip
+
+/.tools/
+/node_modules/
+/dist/
+/coverage/

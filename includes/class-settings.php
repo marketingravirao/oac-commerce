@@ -5,6 +5,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class Settings {
 	private const MESSAGES = array(
+		'conflict'     => 'Another administrator is making changes. Reload and retry.',
 		'blocked'      => 'OAC Commerce requires the authorized HTTPS staging site and staging environment.',
 		'invalid'      => 'Save a location ID first. IDs must contain 1 to 64 letters or digits. Store ID is optional.',
 		'saved'        => 'Identifiers saved.',
@@ -36,11 +37,15 @@ final class Settings {
 			return 'blocked';
 		}
 		check_admin_referer( 'oac_commerce_' . $action, 'oac_nonce' );
-		if ( 'test' === $action ) {
-			return GHL_API::test_location();
-		}
-		$ids = $_POST['oac_ids'] ?? null;
-		return is_array( $ids ) ? Config::save( wp_unslash( $ids ) ) : 'invalid';
+		return Operations::locked( Operations::revision(), static function () use ( $action ) {
+			if ( 'test' === $action ) {
+				$result = GHL_API::test_location();
+				Operations::record( 'connection', $result );
+				return $result;
+			}
+			$ids = $_POST['oac_ids'] ?? null;
+			return is_array( $ids ) ? Config::save( wp_unslash( $ids ) ) : 'invalid';
+		} );
 	}
 
 	public static function render(): void {

@@ -5,6 +5,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class Catalogue_Admin {
 	private const MESSAGES = array(
+		'conflict'     => 'Concurrent change. Reload the page before retrying.',
 		'invalid'      => 'Check the key, name, payment IDs, LMS UUIDs and optional published course. Enabling requires a confirmed CRM value.',
 		'duplicate'    => 'A course key, payment ID, CRM value or linked post is already in use.',
 		'write_failed' => 'WordPress could not save these mappings.',
@@ -75,14 +76,23 @@ final class Catalogue_Admin {
 				if ( ! is_array( $input ) || ( $remove && ( '' === $original || '1' !== ( $_POST['confirm_remove'] ?? '' ) ) ) ) {
 					$message = 'invalid';
 				} else {
-					$message = Mappings::change( $original, wp_unslash( $input ), $remove );
+					$message = Operations::locked( $revision, static function () use ( $original, $input, $remove ) {
+						return Mappings::change( $original, wp_unslash( $input ), $remove );
+					} );
 				}
 			}
 		}
 
 		$rows = Mappings::all();
 		$revision = hash( 'sha256', serialize( array( $ids, $rows ) ) );
-		$data = Catalogue::read( $refresh );
+		$data = $refresh ? Operations::locked( $revision, static function () {
+			$catalogue = Catalogue::read( true );
+			Operations::record( 'refresh', $catalogue['error'] ?? 'refreshed' );
+			return $catalogue;
+		} ) : Catalogue::read();
+		if ( is_string( $data ) ) {
+			$data = array( 'error' => $data );
+		}
 		?>
 		<div class="wrap">
 			<h1>OAC Courses</h1>

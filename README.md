@@ -1,35 +1,109 @@
-# OAC Commerce 0.2.0
+# OAC Commerce 0.3.0
 
-The foundation provides **Settings > OAC Commerce** for administrators. It stores a location ID and optional store ID, then lets an administrator explicitly test the saved location. Activation has no setup side effects. There are no frontend features, scheduled requests, REST routes or GHL writes.
+Phase 2.1 adds a native WordPress React interface under **OAC Commerce**. Local review only. Staging remains on the owner-reported v0.2.0. No cart, checkout, payment, enrolment or GHL write functionality is introduced.
 
-## Requirements
+## Administration
 
-The plugin declares WordPress 6.3 and PHP 7.4 as compatibility targets based on the theme header. Confirm actual staging versions and use a supported PHP release. The plugin uses WordPress core and PHP JSON. It has no package manager or theme dependencies.
+- **Overview** shows the environment, plugin version, recorded verification, course counts, cache age and shortcuts. Opening a page reads local WordPress state only.
+- **Courses** searches by name, key or post title, filters and sorts, and pages 20 rows at a time. Disabled mappings may have a price preview. Eligibility also requires a current validated catalogue. Refresh explicitly to load GHL data.
+- **Settings** saves location and store IDs and tests the saved location on demand. Supply OAC_GHL_TOKEN only on the server. The browser receives a presence flag.
+- **Diagnostics** shows versions, environment, configuration flags, last attempt and success times, cache state and fixed error messages. Earlier versions did not record connection timestamps. “No recorded test” is expected until this version records a test for this location/store.
 
-## Local verification in Git Bash
+The original option names, mapping scopes and five-minute transient are retained. No activation migration seeds, resets or enables saved rows. Operation history is a non-autoloaded oac_status_ option scoped by a hash of the location and store. Each operation keeps its latest result, attempt timestamp and last success. The cache remains authoritative for current quotes.
 
-Run from the repository when PHP CLI is available. Replace `php` with the quoted absolute path to php.exe if needed.
+## Directory structure
+
+```text
+oac-commerce/
+  .htaccess, oac-commerce.php
+  includes/
+    class-admin.php, class-rest.php, class-operations.php
+    class-config.php, class-ghl-api.php, class-mappings.php, class-catalogue.php
+    class-settings.php, class-catalogue-admin.php  (PHP fallback)
+  src/       index.js, courses.js, index.css
+  scripts/   check-assets.cjs, release.cjs
+  tests/     foundation.php, catalogue.php, rest.php, browser.cjs, host.js
+  docs/      STATUS.md, previews/
+  package.json, package-lock.json
+  build/     generated JS, CSS and dependency metadata
+  dist/      generated release folder
+```
+
+## Build and local tests
+
+Use Node 22 and npm 10. Verified here with Node 22.24.0, npm 10.9.9 and PHP 8.2.36 x64. WordPress 6.3 and PHP 7.4 remain the declared minimums. No npm or PHP packages are needed on the web server beyond WordPress and its normal runtime.
 
 ```bash
 cd /d/oac-development/oac-commerce
-for file in oac-commerce.php includes/*.php tests/*.php; do
+npm ci --ignore-scripts
+npm start                # development watch, stop before building for production
+npm run build            # production assets and dependency checks
+for file in oac-commerce.php includes/*.php tests/*.php build/index.asset.php; do
   php -l "$file" || exit 1
 done
-php -d error_reporting=-1 -d display_errors=1 tests/catalogue.php
+php -d error_reporting=-1 -d display_errors=1 tests/rest.php
+npm test
+npm run release          # production rebuild and local allowlisted dist/oac-commerce
 ```
 
-The catalogue suite runs the foundation suite first. It uses namespaced WordPress doubles, a generated fake credential and an in-memory HTTP stub. It exits nonzero on failure. It needs no WordPress installation, network, real credential or additional packages. It cannot establish actual activation, WordPress nonce behavior or connectivity.
+The release command refuses to replace an existing release directory. Archive the previous local output before another packaging run. The lockfile is part of the source changes and should be committed with package.json when Git writes are approved. Generated build and dist directories are ignored.
 
-For a future disposable WordPress test, place the plugin directory under `wp-content/plugins/oac-commerce` in the isolated copy and activate from Plugins. With a non-staging host, verify administrators see only a blocked message and other roles cannot open the page. Verify the frontend is unchanged. Do not bypass the guard or point a local installation at the real staging hostname.
+The REST suite includes both older suites. Run it after building so the React menu path is exercised. It uses WordPress, database and HTTP doubles without real credentials. Browser tests use webpack and puppeteer-core supplied by the locked WordPress scripts toolchain. They launch installed Chrome, defaulting to C:/Program Files/Google/Chrome/Application/chrome.exe. Set OAC_CHROME to a local Chromium executable if needed. The isolated test host loads the baseline components and simulated REST responses. No WordPress installation or GHL data is used. Run OAC_SCREENSHOTS=1 npm test in Git Bash to regenerate [local fixture screenshots](docs/previews/).
 
-## Staging configuration after separate authorization
+## Package compatibility
 
-1. Confirm the actual staging runtime, backups and authorization before installing. Use the bootstrap and includes directory in the plugin folder. Keep tests and development files outside the web root.
-2. Set `WP_ENVIRONMENT_TYPE` to `staging` through WordPress server configuration. The request, WordPress Address and Site Address must all use HTTPS on `staging.onlineastrologyclasses.com` with default port 443. Configure trusted proxy TLS detection correctly if applicable. The guard disables saving and testing on other sites.
-3. Provide `OAC_GHL_TOKEN` to the PHP worker through the server secret manager or an untracked wp-config.php constant before WordPress loads. A defined constant takes precedence, even if invalid. Use a location-scoped private integration with `locations.readonly`, `products.readonly` and `products/prices.readonly`. Keep the value out of Git, forms, shell history and diagnostics. Disable HTTP header capture or redact Authorization in external debug plugins, proxies and monitoring before testing. WordPress HTTP hooks can inspect outbound headers.
-4. Activate OAC Commerce. In **Settings > OAC Commerce**, enter location ID `x31fkxV6KjWe48HYdq6S` and test store ID `lV7Zrt0I7DdKpdWx34R3` from START.md. Save identifiers. The store ID is required for catalogue refresh. Only the two validated public IDs are stored in the non-autoloaded `oac_commerce_ids` option. Deactivation preserves them.
-5. With separate authorization for network testing, select **Test saved location**. This issues one GET to `https://services.leadconnectorhq.com/locations/{locationId}` using the saved ID, TLS verification, no redirects, a 10-second timeout and a 256 KiB body limit. No automatic retries. Reloading a submitted form may repeat the request if the browser resubmits it.
-6. Expect success only for HTTP 200 with a matching string `location.id`. Record the result without headers, bodies or secrets. Success verifies location access only. Store access and other API scopes remain untested.
+| WordPress package | Pinned build or source dependency | wp-7.2 registry tag inspected |
+| --- | --- | --- |
+| @wordpress/element | 5.12.2 | 10.0.1 |
+| @wordpress/components | 25.1.12 | 43.0.1 |
+| @wordpress/api-fetch | 6.32.2 | 8.0.1 |
+| @wordpress/icons | 9.26.3 | 19.0.1 |
+| @wordpress/i18n | 4.35.2 | 7.0.1 |
+| @wordpress/scripts | 30.18.0 (build only) | 37.0.1 |
+
+Source packages follow the wp-6.3 registry tags. Core 7.2 is owner-reported. The newer package exports were inspected locally, including primitives 5.0.1. This is a package-level compatibility check. Both WordPress runtimes still need integration testing. DataViews has no wp-6.3 tag, so the course list uses a semantic table and native controls. React state is page-local and requires no shared data store.
+
+[WordPress scripts](https://developer.wordpress.org/block-editor/reference-guides/packages/packages-scripts/) and [dependency extraction](https://developer.wordpress.org/block-editor/reference-guides/packages/packages-dependency-extraction-webpack-plugin/) generate index.asset.php. Classic JSX uses wp-element to avoid a newer JSX runtime requirement. The bundle imports wp-api-fetch, wp-components, wp-element, wp-i18n and wp-primitives from core. Icon definitions are compiled into the bundle. React and ReactDOM are supplied by WordPress. Only the four registered admin screen hooks enqueue scripts and styles.
+
+## Administration REST API
+
+All paths below follow /wp-json/oac-commerce/v1. WordPress cookie authentication, matching logged-in user, manage_options, an X-WP-Nonce header for wp_rest and the exact HTTPS staging guard are required in every permission callback. GET calls do not contact GHL. Writes accept JSON with the revision returned by a GET. Include no token, remote URL or raw HTTP data.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | /overview | Counts, status and revision |
+| GET, PUT | /settings | Read or save ids with location_id and store_id |
+| POST | /connection | Verify the saved GHL location |
+| GET | /catalogue | Mapping rows with current quotes, eligibility and linked post labels |
+| POST | /catalogue/refresh | Explicit synchronous read-only GHL refresh |
+| GET, POST | /mappings | List or create a mapping |
+| PUT, DELETE | /mappings/{key} | Replace or remove a stable mapping |
+| GET | /posts?search=... | Up to 30 published course posts per search |
+| GET | /diagnostics | Sanitized technical and operational state |
+
+Submit mapping fields key, name, product, price, lms, offer, enum, post (string ID or empty string) and enabled (boolean) inside mapping. Send confirmed=true for enabled saves or removals. Administrators must verify CRM and LMS identifiers. Server validation remains authoritative. A stale revision, duplicate or concurrent operation produces HTTP 409. Reload before retrying a conflict. Invalid data returns 400, access errors 401/403, upstream limiting 429, storage errors 500 and other upstream failures 502. The client prevents duplicate in-flight submissions. MySQL/MariaDB GET_LOCK and RELEASE_LOCK serialize operations per options table. If the host refuses advisory locks, mutations fail closed. Check support on staging.
+
+## Release and fallback
+
+Only package the reviewed contents of dist/oac-commerce. These include the plugin bootstrap, nine PHP classes, .htaccess, build/index.js, build/index.css and build/index.asset.php. Never publish the repository root, .git, .tools, node_modules, src, scripts, tests, docs, package files or maps. Review the server .htaccess before merging the additional development path protections. Preserve unrelated server changes. Apache rules require server support. Keep development files outside the web root regardless.
+
+Previous GET bookmarks under options-general.php?page=oac-commerce and options-general.php?page=oac-courses redirect to the new Settings and Courses screens. For a temporary PHP fallback set `define( 'OAC_COMMERCE_LEGACY_ADMIN', true );` in untracked wp-config.php before WordPress loads. The original pages then appear under Settings. Missing production assets also trigger fallback. Remove the constant after verifying the new build. The switch changes the UI and retains REST permissions and data. It does not restore an earlier plugin version.
+
+## Manual Phase 2.1 staging verification after approval
+
+1. Capture a backup and review the v0.2.0 settings, mapping count, statuses and existing server rules. Install only the reviewed release after explicit authorization. Keep the same server credential. Confirm admin navigation, old bookmarks and unchanged IDs/mappings. Test the fallback and return to React.
+2. Verify Overview has no automatic GHL calls. Confirm plugin assets are absent from unrelated administration pages and the frontend. Check mobile layout, keyboard focus and dialog dismissal on actual WordPress 7.2. Test the minimum supported WordPress and PHP versions separately.
+3. Confirm subscriber and anonymous denial. Test missing, expired and swapped nonces, mismatched cookies and unapproved environments. Inspect browser data and sanitized server, proxy and debug logs for credential exposure. Recheck protected paths and confirm no development files were shipped.
+4. With authorized read access, test the saved connection and inspect timestamps. Refresh and compare all four prices to GHL. Check preview versus eligibility, expired quotes, recovery from failures and the five-minute boundary. Do not change upstream data.
+5. Use approved test mappings to search published courses, add a fifth mapping, edit, confirm enabling, disable and confirm deletion. Test duplicate and immutable keys and a post that is no longer published. Validate stale saves in two tabs and database lock behavior. Complete pending Phase 2 checks below.
+
+## Server configuration and GHL contract
+
+1. Set `WP_ENVIRONMENT_TYPE` to `staging` through WordPress server configuration. The request, WordPress Address and Site Address must all use HTTPS on `staging.onlineastrologyclasses.com` with default port 443. Configure trusted proxy TLS detection correctly if applicable. The guard disables saving and testing on other sites.
+2. Provide `OAC_GHL_TOKEN` to the PHP worker through the server secret manager or an untracked wp-config.php constant before WordPress loads. A defined constant takes precedence, even if invalid. Use a location-scoped private integration with `locations.readonly`, `products.readonly` and `products/prices.readonly`. Keep the value out of Git, forms, shell history and diagnostics. Disable HTTP header capture or redact Authorization in external debug plugins, proxies and monitoring before testing. WordPress HTTP hooks can inspect outbound headers.
+3. Activate OAC Commerce. In **OAC Commerce > Settings**, enter location ID `x31fkxV6KjWe48HYdq6S` and test store ID `lV7Zrt0I7DdKpdWx34R3` from START.md. Save identifiers. The store ID is required for catalogue refresh. Only the two validated public IDs are stored in the non-autoloaded `oac_commerce_ids` option. Deactivation preserves them.
+4. With separate authorization for network testing, select **Test saved location**. This issues one GET to `https://services.leadconnectorhq.com/locations/{locationId}` using the saved ID, TLS verification, no redirects, a 10-second timeout and a 256 KiB body limit. No automatic retries. Reloading a submitted form may repeat the request if the browser resubmits it.
+5. Expect success only for HTTP 200 with a matching string `location.id`. Record the result without headers, bodies or secrets. Success verifies location access only. The owner separately verified v0.2.0 store and price retrieval.
 
 The [versioned HighLevel location reference](https://marketplace.gohighlevel.com/docs/2021-07-28/ghl/locations/get-location) documents the requested `2021-07-28` version. The [default reference](https://marketplace.gohighlevel.com/docs/ghl/locations/get-location) displays `v3`. The client pins the requested version for this operation only.
 
@@ -43,10 +117,10 @@ The [versioned HighLevel location reference](https://marketplace.gohighlevel.com
 
 ## Dynamic catalogue
 
-Open **Settings > OAC Courses** on authorized staging. Both location and store must be saved. The four START.md examples are defaults for the OAC location. They begin disabled. A disabled row can show a price preview and is excluded from the enabled catalogue.
+Open **OAC Commerce > Courses** on authorized staging. Both location and store must be saved. The four START.md examples are defaults for the OAC location. They begin disabled. A disabled row can show a price preview and is excluded from the enabled catalogue.
 
 1. Select **Refresh catalogue**. Confirm the UTC timestamp, correct store and current prices against HighLevel. A passive page view never calls HighLevel. When the five-minute snapshot expires, refresh again. An incomplete refresh invalidates the previous snapshot.
-2. Expand **Edit mapping** or **Add a course**. Supply a unique permanent lowercase key starting with a letter, display name, 24-character lowercase hexadecimal payment product and price IDs, LMS product and offer UUIDs, and optionally a published WordPress course post ID. An existing key cannot be renamed. To remove a row, select Confirm removal and then Remove mapping.
+2. Choose **Edit** or **Add course**. Supply a unique permanent lowercase key starting with a letter, display name, 24-character lowercase hexadecimal payment product and price IDs, LMS product and offer UUIDs, and optionally select a published WordPress course by title and ID. An existing key cannot be renamed. To remove a row, select Remove and confirm in the dialog.
 3. Leave the CRM value empty and the course disabled until the CRM schema and LMS associations have been independently checked. Only master_of_astrology was verified in the brief. Enabling is an administrator attestation. The plugin does not read CRM or LMS data. A course key, payment product, payment price, nonempty CRM value or linked post cannot be reused.
 4. Save and refresh. Confirm only eligible enabled rows show Available. No plugin or theme edits are needed to add courses. Changes to mappings or identifiers invalidate the transient.
 

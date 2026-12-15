@@ -2,9 +2,9 @@
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
-    RewriteRule ^(\.git|docs|tests)(/|$) - [F,L,NC]
+    RewriteRule ^(\.git|docs|tests|node_modules|src|scripts|coverage|dist|\.tools)(/|$) - [F,L,NC]
 </IfModule>
 
-<FilesMatch "(?i)(^\.|^composer\.(json|lock)$|\.(md|log|ini|sql|bak|env|sh|dist)$)">
+<FilesMatch "(?i)(^\.|^package(-lock)?\.json$|^.*\.config\.[cm]?js$|^composer\.(json|lock)$|\.(map|md|log|ini|sql|bak|env|sh|dist)$)">
     Require all denied
 </FilesMatch>

@@ -1,6 +1,6 @@
 # OAC Commerce development status
 
-**15 December 2026 · Phase 2 implemented locally · Awaiting review**
+**15 December 2026 · Phase 2.1 local build complete · Awaiting review**
 
 At discovery, read all 12 sections of `../../START.md` in the shared workspace. That brief sits outside both repositories. This review covered local files and Git metadata only. No code, deployment, remote API calls, payments, workflow changes or settings changes. No runtime tests performed.
 
@@ -165,4 +165,40 @@ The final local rerun passed **204 automated checks** (91 foundation and 113 cat
 - [ ] Compare previews with current GHL prices. Confirm remaining CRM enum and LMS associations before enabling. Verify a fifth mapping, changes, expiry, cache refresh and unavailable rows on staging. Refresh is synchronous and scales with the number of mapped products and pages.
 - [ ] Verify real WordPress permissions and nonce rejection, HTTP restrictions and server log redaction. Keep the existing payment and checkout risks open.
 
-Stop at the Phase 2 review gate. No Phase 3 work or deployment is authorized.
+## Owner-reported Phase 2 staging results
+
+The owner reports WordPress 7.2, plugin v0.2.0 deployed and active, the OAC Courses page operational, successful GHL catalogue retrieval, all four price matches, four initially disabled mappings and confirmation of the Master identifiers and CRM enum. The owner reported 191/191 checks for the deployed baseline. The subsequent local Phase 2 record above covers 204 checks. These are separate runs.
+
+Pending Phase 2 acceptance includes a real fifth course, mapping changes, cache expiration and refresh, multi-page behavior, unavailable records, remaining CRM values, actual WordPress capability and nonce rejection, HTTP protection for newer files and server log redaction. No new staging tests were performed.
+
+## Phase 2.1 review | 15 December 2026
+
+**Local v0.3.0 only.** No staging or production deployment, live GHL activity, payments, workflows, theme, cart, checkout, Phase 3, commit or push. Global Node 22.24.0, npm 10.9.9 and PHP 8.2.36 were used. No portable Node runtime was installed. npm generated package-lock.json for a future authorized commit.
+
+### Implementation
+
+- New includes/class-admin.php registers Overview, Courses, Settings and Diagnostics. Old GET bookmarks redirect. The PHP fallback remains available using OAC_COMMERCE_LEGACY_ADMIN or automatically when compiled assets are absent.
+- New includes/class-rest.php and class-operations.php expose 12 operations under oac-commerce/v1 with a matching logged-in cookie, manage_options, REST nonce, permission callbacks and the HTTPS staging guard. JSON bodies are allowlisted. Fixed errors, status flags and timestamps replace raw provider details. Per-site advisory locks and revision checks protect writes. Existing option keys, disabled statuses, mapping validation and integer paise quotes are retained.
+- New src/index.js, src/courses.js and src/index.css provide native controls, accessible dialogs, published course selection, explicit confirmations, search, filters, sorting, 20-row pagination, expiry and loading/error states. Existing classes support fallback, availability and reporting. The npm manifest, lockfile, build checks, release script and development protections are local.
+- See [README](../README.md) for the complete tree, dependency versions, compatibility table, route inventory, security model, data storage and manual procedures. Source packages match the wp-6.3 tags. Inspected wp-7.2 package exports. DataViews lacks a wp-6.3 tag. No shared state library or duplicate React runtime was needed. WordPress 6.3 and PHP 7.4 minimums remain unchanged.
+
+### Local verification
+
+| Check | Actual result |
+| --- | --- |
+| npm install --ignore-scripts and npm ls --depth=0 | Six direct WordPress packages resolved and lockfile generated |
+| npm run build | Passed. Minified JS about 13.5 KiB. Generated metadata contains wp-api-fetch, wp-components, wp-element, wp-i18n and wp-primitives. No bundled React or ReactDOM runtime detected. |
+| PHP syntax | 14 files passed, including three CLI suites and generated metadata |
+| php tests/rest.php | 91 foundation + 113 catalogue + 94 REST/admin assertions = 298 passed with doubles |
+| npm test | 27 assertions passed in installed headless Chrome with local WordPress components and mocked REST. Includes 105 fixture rows, loading, success, failures, modal keyboard selection, double-click suppression, narrow layout, search, filtering, paging and cache expiry. |
+| Local packaging | 14 allowlisted runtime files in ignored dist/oac-commerce. No development sources, tests, dependencies, credentials or maps included. |
+
+Earlier browser fixture failures were corrected before the full passing run. The editor height was adjusted after visual inspection. Previews are local simulations, not staging evidence. [Overview](previews/overview.png) · [Courses](previews/courses.png) · [Editor](previews/editor.png) · [Settings](previews/settings.png) · [Diagnostics](previews/diagnostics.png).
+
+### Remaining work after explicit staging approval
+
+- [ ] Follow [manual Phase 2.1 checks](../README.md#manual-phase-21-staging-verification-after-approval). Confirm actual WordPress 7.2 integration, old URLs, fallback, unchanged saved mappings, page-specific assets and all four screens. Verify the 6.3 and PHP 7.4 minimums in a separate compatible environment.
+- [ ] Check actual cookies, roles, REST nonces, logging, database advisory lock support and simultaneous updates. No real WordPress, MySQL or upstream requests were involved in local tests.
+- [ ] Complete pending Phase 2 items. Refresh remains synchronous. Large catalogues may hit hosting timeouts. Search returns up to 30 published posts per query. Before the first recorded test, v0.3.0 has no historical connection timestamp from v0.2.0.
+
+Stop at the Phase 2.1 review gate. No deployment or Phase 3 work is authorized.

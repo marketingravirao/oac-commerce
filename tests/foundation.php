@@ -20,8 +20,28 @@ function verify( $condition, $label ) {
 	++$checks;
 }
 
+class Database {
+	public $options = 'test_options';
+	public $available = true;
+	public $releases = 0;
+	public function prepare( $sql, $name ) { return $sql; }
+	public function get_var( $query ) {
+		if ( false !== strpos( $query, 'RELEASE_LOCK' ) ) {
+			++$this->releases;
+			return 1;
+		}
+		return (int) $this->available;
+	}
+}
+$wpdb = new Database();
+function wp_cache_delete( $key, $group ) {}
 function is_admin() { return true; }
 function add_action( $hook, $callback ) { $GLOBALS['hooks'][ $hook ] = $callback; }
+function add_menu_page( ...$args ) { $GLOBALS['menus'][] = $args; }
+function add_submenu_page( $parent, $title, $name, $cap, $slug, $callback ) {
+	$GLOBALS['submenus'][ $slug ] = $name;
+	return 'screen_' . $slug;
+}
 function add_options_page( $title, $menu, $cap, $slug, $callback ) {
 	verify( 'manage_options' === $cap && is_callable( $callback ), 'settings registration' );
 }
@@ -92,7 +112,7 @@ $_SERVER['HTTP_HOST'] = $host;
 $_SERVER['REQUEST_METHOD'] = 'GET';
 $credential = false;
 require dirname( __DIR__ ) . '/oac-commerce.php';
-call_user_func( $hooks['admin_menu'] );
+Settings::register(); // Exercise the preserved PHP fallback even with a production build.
 $html = render_page();
 verify( false !== strpos( $html, 'Save identifiers' ) && false !== strpos( $html, 'Test saved location' ), 'both settings actions visible' );
 verify( 0 === $requests && ! isset( $options['oac_commerce_ids'] ), 'passive GET' );

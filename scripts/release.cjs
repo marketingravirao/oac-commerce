@@ -1,0 +1,24 @@
+const fs = require('node:fs');
+const dir = 'dist/oac-commerce';
+if (fs.existsSync(dir)) throw Error('Move the previous dist/oac-commerce aside before packaging.');
+for (const file of [
+	'.htaccess',
+	'oac-commerce.php',
+	'build/index.js',
+	'build/index.css',
+	'build/index.asset.php',
+	...[
+		'admin',
+		'catalogue-admin',
+		'catalogue',
+		'config',
+		'ghl-api',
+		'mappings',
+		'operations',
+		'rest',
+		'settings',
+	].map((name) => 'includes/class-' + name + '.php'),
+]) {
+	fs.cpSync(file, dir + '/' + file);
+}
+console.log('Review ' + dir + ' before any authorized deployment.');

@@ -5,7 +5,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class Catalogue {
 	private const CACHE = 'oac_catalogue_v2';
-	private const TTL = 300;
+	public const TTL = 300;
 
 	public static function clear(): void {
 		delete_transient( self::CACHE );
@@ -105,7 +105,7 @@ final class Catalogue {
 		} else {
 			$cache = get_transient( self::CACHE );
 		}
-		if ( ! is_array( $cache ) || ( $cache['hash'] ?? '' ) !== $hash
+		if ( ! is_array( $cache ) || ! is_int( $cache['time'] ?? null ) || $cache['time'] > time() || ( $cache['hash'] ?? '' ) !== $hash
 			|| ( $cache['time'] ?? 0 ) <= time() - self::TTL || ! is_array( $cache['quotes'] ?? null ) ) {
 			return array( 'error' => 'refresh' );
 		}

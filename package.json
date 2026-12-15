@@ -1,0 +1,21 @@
+{
+  "name": "oac-commerce",
+  "private": true,
+  "version": "0.3.0",
+  "scripts": {
+    "start": "wp-scripts start",
+    "build": "wp-scripts build && node scripts/check-assets.cjs",
+    "test": "node tests/browser.cjs",
+    "release": "npm run build && node scripts/release.cjs"
+  },
+  "dependencies": {
+    "@wordpress/api-fetch": "6.32.2",
+    "@wordpress/components": "25.1.12",
+    "@wordpress/element": "5.12.2",
+    "@wordpress/i18n": "4.35.2",
+    "@wordpress/icons": "9.26.3"
+  },
+  "devDependencies": {
+    "@wordpress/scripts": "30.18.0"
+  }
+}

@@ -15,7 +15,7 @@ final class Mappings {
 		'post'    => 'WordPress course post ID (optional)',
 	);
 
-	private static function option(): string {
+	public static function option(): string {
 		return 'oac_courses_' . hash( 'sha256', serialize( Config::ids() ) );
 	}
 

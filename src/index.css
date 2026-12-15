@@ -1,0 +1,142 @@
+#oac-admin {
+	max-width: 1320px;
+	color: #1d2327;
+}
+#oac-admin h1 {
+	margin: 14px 0 22px;
+	font-weight: 600;
+}
+#oac-admin h1 span {
+	display: inline-block;
+	padding-left: 16px;
+	margin-left: 10px;
+	border-left: 1px solid #b9bec3;
+	font-weight: 400;
+}
+#oac-admin .components-notice,
+.oac-editor .components-notice {
+	margin: 12px 0;
+}
+.oac-counts {
+	display: grid;
+	grid-template-columns: repeat(4, 1fr);
+	gap: 16px;
+}
+.oac-counts section,
+.oac-facts,
+.oac-panel,
+.oac-toolbar {
+	background: white;
+	border: 1px solid #c3c4c7;
+	border-radius: 3px;
+	padding: 20px;
+}
+.oac-counts strong {
+	display: block;
+	margin-top: 14px;
+	font-size: 28px;
+	line-height: 1.2;
+}
+.oac-counts span,
+.oac-facts dt {
+	color: #50575e;
+}
+.oac-facts {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 24px;
+	margin: 18px 0;
+}
+.oac-facts dd {
+	margin: 6px 0 0;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+.oac-panel {
+	max-width: 620px;
+}
+.oac-panel form {
+	padding-bottom: 20px;
+	border-bottom: 1px solid #ddd;
+}
+.oac-toolbar,
+.oac-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px;
+}
+.oac-toolbar {
+	align-items: flex-end;
+	margin-bottom: 16px;
+}
+.oac-toolbar .components-base-control:first-child {
+	flex: 1 1 190px;
+}
+.oac-toolbar .components-base-control,
+.oac-toolbar .components-base-control__field {
+	margin-bottom: 0 !important;
+}
+.oac-toolbar .oac-actions {
+	margin-left: auto;
+}
+.oac-scroll {
+	overflow: auto;
+}
+#oac-admin .widefat {
+	min-width: 850px;
+}
+#oac-admin .widefat td,
+#oac-admin .widefat th {
+	vertical-align: middle;
+	padding: 14px;
+}
+#oac-admin .widefat code {
+	background: none;
+	color: #646970;
+	padding: 0;
+	overflow-wrap: anywhere;
+}
+.oac-pages {
+	justify-content: flex-end;
+	margin-top: 16px;
+}
+.components-modal__frame.oac-editor {
+	max-height: 94vh;
+	width: min(690px, 95vw);
+}
+.oac-editor fieldset {
+	min-width: 0;
+	border: none;
+	padding: 0;
+}
+.oac-editor .oac-actions {
+	justify-content: flex-end;
+	margin-top: 20px;
+}
+.oac-fields {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 8px 18px;
+}
+.oac-fields > :last-child {
+	grid-column: 1/-1;
+}
+@media (max-width: 782px) {
+	.oac-counts,
+	.oac-facts {
+		grid-template-columns: 1fr 1fr;
+		gap: 12px;
+	}
+	.oac-fields {
+		grid-template-columns: 1fr;
+	}
+	.oac-toolbar .oac-actions {
+		margin-left: 0;
+	}
+}
+@media (max-width: 480px) {
+	.oac-facts {
+		grid-template-columns: 1fr;
+	}
+}
