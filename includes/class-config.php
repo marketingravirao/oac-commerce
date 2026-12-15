@@ -51,7 +51,7 @@ final class Config {
 	public static function ids(): array {
 		$ids = get_option( self::OPTION, array() );
 		return is_array( $ids ) && self::valid( $ids )
-			? array_intersect_key( $ids, self::EMPTY_IDS )
+			? array_replace( self::EMPTY_IDS, array_intersect_key( $ids, self::EMPTY_IDS ) )
 			: self::EMPTY_IDS;
 	}
 
@@ -63,7 +63,11 @@ final class Config {
 		if ( ! self::valid( $ids ) ) {
 			return 'invalid';
 		}
-		if ( self::ids() === $ids || update_option( self::OPTION, $ids, false ) ) {
+		if ( self::ids() === $ids ) {
+			return 'saved';
+		}
+		if ( update_option( self::OPTION, $ids, false ) ) {
+			Catalogue::clear();
 			return 'saved';
 		}
 		return 'save_failed';

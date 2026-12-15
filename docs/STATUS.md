@@ -1,6 +1,6 @@
 # OAC Commerce development status
 
-**15 December 2026 · Phase 1 local PHP checks passed · WordPress acceptance pending**
+**15 December 2026 · Phase 2 implemented locally · Awaiting review**
 
 At discovery, read all 12 sections of `../../START.md` in the shared workspace. That brief sits outside both repositories. This review covered local files and Git metadata only. No code, deployment, remote API calls, payments, workflow changes or settings changes. No runtime tests performed.
 
@@ -45,7 +45,7 @@ The brief provides location, test store, preview, association and product identi
 
 ## Proposed phases and acceptance gates
 
-Phase 1 source is written. Each gate requires evidence before proceeding.
+Phase 1 staging integration was subsequently demonstrated. Phase 2 is ready for local review. Each gate requires evidence before proceeding.
 
 1. **Foundation** — Build only the standalone bootstrap, guarded settings and read-only location client after approval. Verify lint, activation, administrator permissions, nonce failures, missing token, redaction, malformed responses, timeouts and HTTP failures. Record mock and authorized connection results separately. Stop for review. No GHL writes or deployment.
 2. **Catalogue** — Paginate products and prices, validate explicit mappings and bound cache lifetime. Test four seed courses, a simulated fifth, price changes and inactive or unmapped items.
@@ -86,7 +86,8 @@ Nine PowerShell source checks passed. These covered direct-access guards in four
 - [x] No theme edits or external operations against GHL.
 - [x] Run PHP lint and the CLI mock suite covering access, nonces, validation, missing credentials, redaction, HTTP failures and location matching.
 - [ ] Verify activation and real WordPress behavior, including capabilities, nonces, staging restrictions and settings persistence.
-- [ ] Verify the expected location using an authorized staging read and inspect redaction in the actual logging environment.
+- [x] Owner verified the expected location using an authorized staging read.
+- [ ] Inspect redaction in the actual logging environment.
 
 ## Phase 1 local runtime review | 15 December 2026
 
@@ -106,6 +107,62 @@ Only tests/foundation.php and this status record changed in this review. The moc
 
 PHP 8.2.36 was the only runtime exercised. The declared PHP 7.4 floor was reviewed in source only. No incompatible syntax identified for that floor. No plugin runtime source changes were required. Mock checks exercised administrator capability and action-specific nonce handling, HTTPS and staging restrictions, ID validation, invalid credentials, fixed destination and request headers, TLS and redirect options, timeouts, HTTP and malformed response failures, location matching and redacted error output. WordPress and HTTP functions were simulated. No real credentials or external requests were used.
 
-### Next action
+### At the local Phase 1 gate
 
-Stop at the Phase 1 review gate. WordPress activation, actual permissions, nonce and settings behavior, staging checks, live location read and third-party log redaction remain unverified. No deployment, GHL access, theme change, commit, push or Phase 2 work was performed.
+At that point, work stopped for review. WordPress activation, actual permissions, nonce and settings behavior, staging checks, live location read and third-party log redaction remain unverified. No deployment, GHL access, theme change, commit, push or Phase 2 work was performed.
+
+## Phase 1 staging evidence supplied by the owner
+
+The owner reports that v0.1.0 was deployed and activated on staging after 5 files passed lint and 90 mock checks passed. PHP 8.2.36 is installed via WinGet. Both WordPress environment checks returned staging. The administrator settings page worked, both IDs persisted and the missing credential error appeared. The owner configured OAC_GHL_TOKEN in staging wp-config.php and received "Connection verified. The returned location matches the saved ID."
+
+The owner reported HTTP 403 for .git/HEAD, .git/config, README.md, docs/STATUS.md and tests/foundation.php. The staging plugin .htaccess was copied read-only to a new local file. Its SHA-256 matched the remote checksum 8d7d2d4e8edee8037b554c811acb47226e56b8c8ea952752ee22ba95af47d860. No unrelated server files were synchronized or changed.
+
+**Still outstanding on WordPress:** actual capability enforcement, nonce rejection and server log review. The successful administrator session and local simulations do not establish those controls.
+
+## Phase 2 review | 15 December 2026
+
+**v0.2.0 is local only.** No Phase 2 staging tests, deployment, live GHL requests, GHL changes, payments, theme changes, commits, pushes or Phase 3 work. No new dependencies.
+
+### Files and decisions
+
+- Added .htaccess, includes/class-mappings.php, includes/class-catalogue.php, includes/class-catalogue-admin.php and tests/catalogue.php.
+- Updated oac-commerce.php, includes/class-config.php, includes/class-settings.php, includes/class-ghl-api.php, tests/foundation.php, README.md and docs/STATUS.md.
+- Settings > OAC Courses manages one row at a time. Stable keys, public display names, optional published course posts, payment product/price IDs, LMS product/offer IDs, CRM values and enablement live in a non-autoloaded WordPress option scoped to the location/store pair. No post type registration. Only the four seed mappings come from START.md. No price snapshots are used as defaults.
+- All seeds start disabled. Only the Master CRM enum is prefilled. Admins confirm the supplied values before enabling. LMS and CRM business validity still requires manual verification. A disabled row may show a quote preview but cannot enter the available catalogue.
+- WordPress transient oac_catalogue_v2 stores the mapping fingerprint, time and currency/amount_minor quotes for up to 300 seconds. Saving changes invalidates it. Reading an expired snapshot requires explicit refresh. No automatic network calls, stale fallback or partial results on API failure.
+- GHL supplies authoritative prices and availability. Only eligible digital one-time INR items are admitted. Amounts use integer paise. Missing, invalid, unsupported, inactive, deleted and unmapped entries are excluded. The optional course post is checked on cached reads too.
+- Every administrator action checks manage_options and the staging guard. Mapping and refresh nonces include the current configuration revision. GET requests to GHL use a fixed host, TLS, no redirects, a 10-second timeout and a 2 MiB catalogue page cap. The client limits returned fields and emits fixed errors.
+
+### Contracts reviewed before implementation
+
+| GET path | Version | Required scope |
+| --- | --- | --- |
+| /locations/{locationId} | 2021-07-28 | locations.readonly |
+| /products/ | v3 | products.readonly |
+| /products/{productId}/price | v3 | products/prices.readonly |
+
+[Product list](https://marketplace.gohighlevel.com/docs/ghl/products/list-invoices) and [price list](https://marketplace.gohighlevel.com/docs/ghl/products/list-prices-for-product) document offset pagination. The client starts at zero with limit 50, increments by actual rows and validates counts. Products support total[0].total or a numeric total and prices use a numeric total. Store filters are applied to products. hasPrices=false never suppresses a price lookup for eligible mapped items. Unexpected totals, duplicate IDs and incomplete pages abort refresh. These contracts were checked against documentation and fixtures only for Phase 2.
+
+### Final local results
+
+| Check | Result |
+| --- | --- |
+| PHP 8.2.36 NTS x64 with all errors enabled | 9/9 PHP files passed lint |
+| Foundation suite | 91 checks passed including registration of the additional settings page |
+| Catalogue suite | 113 checks passed, excluding foundation counts |
+| Loopback HTTP | Both CLI test files returned empty HTTP 403 for GET, POST and HEAD. Server stopped. |
+| Credential handling | Fake credential absent from rendered errors, client result, transient and isolated local PHP error log. Real server logs remain unchecked. |
+
+The mock suite configured a fifth course through the form without editing source, previewed four disabled seeds, enabled five with test-only CRM values, and checked edit/removal, optional WP post validity, duplicates, nonces and permissions. It simulated three pages each for products and prices, changed amounts, stale snapshots, missing or inactive records, invalid currency and precision, HTTP 401/403/404/429/500, network errors, malformed and inconsistent pages. Mock behavior is not live evidence.
+
+The final local rerun passed **204 automated checks** (91 foundation and 113 catalogue), plus the separate syntax and loopback checks. The expanded cases establish a valid five-course cache before each of twelve simulated refresh failures and confirm that no stale prices remain. Invalid or missing individual products and prices exclude only the affected course while four valid courses stay available. A refresh nonce cannot authorize confirmed mapping removal in the mock admin handler.
+
+**Primary local acceptance criterion met.** The fifth course was added, disabled, enabled and removed using simulated administrator form submissions without editing plugin source. A real WordPress session is still required for staging acceptance.
+
+### Open verification and next action
+
+- [ ] After separate approval, follow [manual staging instructions](../README.md#manual-phase-2-verification-after-deployment-approval). Recheck the location connection, product and price scopes, actual pagination, store filters, digital type, availableInStore, availability flags and amount units. Strict validation can exclude courses if the real payload differs.
+- [ ] Compare previews with current GHL prices. Confirm remaining CRM enum and LMS associations before enabling. Verify a fifth mapping, changes, expiry, cache refresh and unavailable rows on staging. Refresh is synchronous and scales with the number of mapped products and pages.
+- [ ] Verify real WordPress permissions and nonce rejection, HTTP restrictions and server log redaction. Keep the existing payment and checkout risks open.
+
+Stop at the Phase 2 review gate. No Phase 3 work or deployment is authorized.

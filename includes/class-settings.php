@@ -24,6 +24,7 @@ final class Settings {
 
 	public static function register(): void {
 		add_options_page( 'OAC Commerce', 'OAC Commerce', 'manage_options', 'oac-commerce', array( self::class, 'render' ) );
+		add_options_page( 'OAC Courses', 'OAC Courses', 'manage_options', 'oac-courses', array( Catalogue_Admin::class, 'render' ) );
 	}
 
 	private static function handle(): string {

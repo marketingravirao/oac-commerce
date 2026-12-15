@@ -35,6 +35,7 @@ function update_option( $key, $value, $autoload ) {
 	return true;
 }
 function getenv( $key ) { return 'OAC_GHL_TOKEN' === $key ? $GLOBALS['credential'] : false; }
+function delete_transient( $key ) { unset( $GLOBALS['transients'][ $key ] ); }
 function wp_unslash( $input ) { return $input; }
 function wp_die( $message ) { throw new \RuntimeException( 'denied' ); }
 function check_admin_referer( $action, $field ) {
@@ -51,6 +52,9 @@ function esc_html( $value ) { return esc_attr( $value ); }
 function wp_safe_remote_get( $url, $args ) {
 	global $requests, $response, $credential;
 	++$requests;
+	if ( isset( $GLOBALS['catalogue_http'] ) ) {
+		return $GLOBALS['catalogue_http']( $url, $args );
+	}
 	verify( 'https://services.leadconnectorhq.com/locations/Loc123' === $url, 'fixed destination and saved ID' );
 	verify( 10 === $args['timeout'] && 0 === $args['redirection'] && true === $args['sslverify'], 'transport options' );
 	verify( '2021-07-28' === $args['headers']['Version'] && 'Bearer ' . $credential === $args['headers']['Authorization'], 'location headers' );
@@ -66,7 +70,11 @@ function wp_remote_retrieve_body( $response ) { return $response[1]; }
 function render_page() {
 	ob_start();
 	try {
-		Settings::render();
+		if ( isset( $GLOBALS['catalogue_http'] ) ) {
+			Catalogue_Admin::render();
+		} else {
+			Settings::render();
+		}
 		return ob_get_contents();
 	} catch ( \RuntimeException $error ) {
 		return $error->getMessage();

@@ -1,0 +1,10 @@
+# OAC Commerce - Protect internal development files
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^(\.git|docs|tests)(/|$) - [F,L,NC]
+</IfModule>
+
+<FilesMatch "(?i)(^\.|^composer\.(json|lock)$|\.(md|log|ini|sql|bak|env|sh|dist)$)">
+    Require all denied
+</FilesMatch>
