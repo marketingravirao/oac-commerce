@@ -212,7 +212,7 @@
 			else {
 				const checkout = button('Proceed to Checkout', 'checkout');
 				checkout.className = 'oc-primary';
-				checkout.disabled = busy || !payable;
+				checkout.disabled = !payable;
 				panel.append(checkout);
 			}
 		}
