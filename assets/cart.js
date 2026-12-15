@@ -172,7 +172,7 @@
 			panel.append(f);
 		}
 		if (!student.verified) {
-			panel.append(node('p', 'eyebrow', 'Passwordless sign in'));
+			panel.append(part('p', 'eyebrow', 'Passwordless sign in'));
 			panel.append(node('h3', 'Verify your email'));
 			panel.append(node('p', 'We’ll check your enrolments and prepare only the courses you need to pay for.'));
 			if (student.message && student.message !== 'email_changed') panel.append(notice);
