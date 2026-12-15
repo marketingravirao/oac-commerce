@@ -73,7 +73,23 @@
 		}
 		if (!keys.length)
 			list.append(part('p', 'empty', 'Your cart is empty. Choose a course below to begin.'));
-		keys.forEach((key) => line(key, true));
+		keys.forEach((key) => {
+			if (cart.student?.verified) line(key, true);
+		});
+		if (!cart.student?.verified && keys.length) {
+			const selected = part('div', 'auth-selection');
+			selected.append(part('p', 'eyebrow', 'Selected courses'));
+			keys.forEach((key) => {
+				const course = cart.courses[key];
+				const chip = part('span', 'selected-chip', course?.name || key);
+				const remove = button('Remove', 'remove', key);
+				remove.className = 'oc-remove-chip';
+				const row = part('div', 'selected-row');
+				row.append(chip, remove);
+				selected.append(row);
+			});
+			list.append(selected);
+		}
 		const available = Object.keys(cart.courses).filter((key) => !keys.includes(key));
 		if (available.length) {
 			extras.append(part('h2', 'more', keys.length ? 'Add another course' : 'Available courses'));
@@ -82,14 +98,21 @@
 			list.append(part('p', 'warning', 'Course prices are unavailable.'), button('Retry', 'read'));
 		}
 		bag.append(node('h2', 'Order summary'));
-		for (const key of keys) {
-			const item = part('div', 'amount'),
-				course = cart.courses[key];
-			item.append(
-				node('span', course?.name || key),
-				node('span', course ? money(course.amount_minor) : 'Unavailable'),
-			);
-			bag.append(item);
+		if (cart.student?.verified) {
+			for (const key of keys) {
+				const item = part('div', 'amount'),
+					course = cart.courses[key],
+					state = cart.student.courses?.[key];
+				item.append(
+					node('span', course?.name || key),
+					node('span', state === 'owned'
+						? 'Already owned'
+						: course ? money(course.amount_minor) : 'Unavailable'),
+				);
+				bag.append(item);
+			}
+		} else if (keys.length) {
+			bag.append(node('p', keys.length + ' course' + (keys.length === 1 ? '' : 's') + ' selected'));
 		}
 		if (!keys.length) bag.append(node('p', 'No courses selected'));
 		if (cart.total_minor === null)
@@ -99,9 +122,10 @@
 			);
 		else {
 			const total = part('div', 'total');
+			const payable = cart.student?.verified ? (cart.payable_total_minor || 0) : null;
 			total.append(
 				node('strong', cart.changed ? 'Updated total' : 'Total'),
-				node('strong', 'INR ' + money(cart.total_minor)),
+				node('strong', null === payable ? 'Verify to continue' : 'INR ' + money(payable)),
 			);
 			bag.append(total);
 			if (cart.changed)
@@ -109,7 +133,7 @@
 					part('p', 'warning', 'Prices have changed. Review the updated amounts.'),
 					button('Accept updated prices', 'accept'),
 				);
-			else if (keys.length) bag.append(studentPanel(cart.student || {}));
+			else bag.append(studentPanel(cart.student || {}));
 		}
 		layout.append(list, bag);
 		root.replaceChildren(layout, status);
@@ -118,25 +142,20 @@
 	function studentPanel(student) {
 		const panel = node('section');
 		panel.className = 'oac-student';
-		panel.append(node('h3', student.verified ? 'Email verified' : 'Next step · Student verification'));
 		const messages = {
 			sent: 'Check your email for a six-digit code. It expires in 10 minutes.',
 			wait: 'Please wait before requesting another code.',
 			invalid: 'Enter a valid email address.',
 			invalid_code: 'Invalid or expired code. Try again or request a new one.',
 			retry: 'Verification unavailable. Please retry.',
-			slow: 'Please wait five seconds before checking again.',
 			busy: 'Another session has reserved a course. Try again later.',
-			reserved: 'Courses reserved for five minutes. No payment has been taken.',
+			review: 'One or more courses need a manual review.',
+			nothing_payable: 'All selected courses are already owned. There is nothing to pay.',
+			email_changed: 'Use a new email address to verify and continue.',
 		};
 		const notice = node('p', messages[student.message] || '');
 		notice.setAttribute('role', 'status');
-		notice.className = ['verified', 'reserved'].includes(student.message)
-			? 'oc-success'
-			: student.message === 'sent'
-			? ''
-			: 'oc-warning';
-		panel.append(notice);
+		notice.className = student.message === 'sent' ? 'oc-success' : 'oc-warning';
 		function form(type) {
 			const otp = type === 'code',
 				f = node('form'),
@@ -152,7 +171,7 @@
 			}
 			const submit = node(
 				'button',
-				otp ? 'Verify code' : student.pending ? 'Send another code' : 'Send verification code',
+				otp ? 'Verify & continue' : 'Send verification code',
 			);
 			submit.type = 'submit';
 			label.append(input);
@@ -164,34 +183,44 @@
 			panel.append(f);
 		}
 		if (!student.verified) {
+			panel.append(node('p', 'eyebrow', 'Passwordless sign in'));
+			panel.append(node('h3', 'Verify your email'));
+			panel.append(node('p', 'We’ll check your enrolments and prepare only the courses you need to pay for.'));
+			if (student.message && student.message !== 'email_changed') panel.append(notice);
 			if (student.pending) {
 				form('code');
-				const resend = node('details');
-				resend.append(node('summary', 'Resend code or change email'));
-				form('email');
-				resend.append(panel.lastElementChild);
-				panel.append(resend);
 			} else {
-				panel.append(node('p', 'Use your student email to check existing enrolments.'));
 				form('email');
 			}
 		} else {
-			if (student.message === 'reserved') {
-				panel.append(button('Proceed to GHL checkout', 'checkout'));
-			}
-			if (student.message !== 'reserved') {
-				if (student.courses && Object.values(student.courses).every((v) => v === 'eligible'))
-					panel.append(button('Reserve courses', 'reserve'));
-				else {
-					if (student.courses)
-						panel.append(
-							node(
-								'p',
-								'Remove blocked courses or contact support. Your cart has not been changed.',
-							),
-						);
-					panel.append(button('Check eligibility', 'check'));
-				}
+			panel.append(node('h3', 'Verified student'));
+			panel.append(part('p', 'success', student.email ? 'Signed in as ' + student.email : 'Email verified'));
+			const owned = student.courses
+				? Object.entries(student.courses).filter(([, state]) => state === 'owned')
+				: [];
+			if (owned.length)
+				panel.append(part('p', 'warning', 'Already enrolled: ' + owned.map(([key]) => cart.courses[key]?.name || key).join(', ') + '. These courses are excluded from your total.'));
+			if (student.courses)
+				Object.entries(student.courses).forEach(([key, state]) => {
+					if (state === 'review')
+						panel.append(part('p', 'warning', (cart.courses[key]?.name || key) + ' needs a manual review.'));
+				});
+			const blocked = student.courses && Object.values(student.courses).some((state) => state === 'review');
+			const payable = cart.payable_total_minor || 0;
+			const change = button('Change email', 'change_email');
+			change.className = 'oc-change-email';
+			panel.append(change);
+			if (cart.changed)
+				panel.append(node('p', 'Accept the updated prices before checkout.'));
+			else if (owned.length && !payable)
+				panel.append(node('p', 'You have no new courses to purchase.'));
+			else if (blocked)
+				panel.append(node('p', 'Remove blocked courses or contact support before checkout.'));
+			else {
+				const checkout = button('Proceed to Checkout', 'checkout');
+				checkout.className = 'oc-primary';
+				checkout.disabled = busy || !payable;
+				panel.append(checkout);
 			}
 		}
 		return panel;
@@ -209,9 +238,8 @@
 					{
 						send: 'Sending code…',
 						verify: 'Verifying code…',
-						check: 'Checking enrolments…',
-						reserve: 'Reserving courses…',
 						checkout: 'Validating GHL checkout…',
+						change_email: 'Changing email…',
 					}[op] || 'Updating cart…';
 		});
 		try {

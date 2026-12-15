@@ -53,7 +53,7 @@ final class Cart {
 		$op = $input['op'] ?? '';
 		$key = $input['key'] ?? '';
 		$invalid = array( 'status' => 400, 'error' => 'Invalid cart request.' );
-		if ( ! in_array( $op, array( 'read', 'add', 'remove', 'accept', 'send', 'verify', 'check', 'reserve', 'checkout' ), true )
+		if ( ! in_array( $op, array( 'read', 'add', 'remove', 'accept', 'send', 'verify', 'check', 'reserve', 'checkout', 'change_email' ), true )
 			|| array_diff( array_keys( $input ), array( 'action', 'op', 'key', 'revision', 'email', 'code' ) )
 			|| ! is_string( $key ) || ( in_array( $op, array( 'add', 'remove' ), true )
 				? ! preg_match( '/^[a-z][a-z0-9_-]{0,63}$/D', $key ) : '' !== $key ) ) {
@@ -132,15 +132,34 @@ final class Cart {
 				return array( 'status' => 503, 'error' => 'Could not save cart. Reload and try again.' );
 			}
 			$student = Verification::handle( $id, $input, $items, ! empty( $items ) && ! $changed && null !== $total, $deadline );
+			$payable_items = array();
+			$payable_total = 0;
+			foreach ( $items as $course => $amount ) {
+				$current = $courses[ $course ]['amount_minor'] ?? null;
+				$state = $student['courses'][ $course ] ?? null;
+				if ( null !== $current && 'owned' !== $state && 'eligible' === $state ) {
+					$payable_items[ $course ] = $current;
+					if ( $payable_total > PHP_INT_MAX - $current ) {
+						$payable_total = null;
+						break;
+					}
+					$payable_total += $current;
+				}
+			}
+			if ( empty( $student['courses'] ) ) {
+				$payable_items = array();
+				$payable_total = 0;
+			}
 			if ( 'checkout' === $op ) {
 				if ( 'reserved' !== ( $student['message'] ?? '' ) ) {
 					return array(
 						'student' => $student, 'remaining' => 0, 'csrf' => $csrf, 'revision' => self::revision( $items, $courses ),
 						'courses' => $courses, 'items' => $items, 'currency' => 'INR', 'changed' => $changed, 'total_minor' => $total,
+						'payable_items' => $payable_items, 'payable_total_minor' => $payable_total,
 						'status' => 409,
 					);
 				}
-				$issued = Checkout::issue( $id, $items, $total );
+				$issued = Checkout::issue( $id, $payable_items, $payable_total );
 				if ( is_string( $issued ) ) {
 					$student['message'] = $issued;
 				} else {
@@ -152,6 +171,7 @@ final class Cart {
 				'remaining' => 0, 'csrf' => $csrf, 'revision' => self::revision( $items, $courses ),
 				'courses' => $courses, 'items' => $items, 'currency' => 'INR',
 				'changed' => $changed, 'total_minor' => $total,
+				'payable_items' => $payable_items, 'payable_total_minor' => $payable_total,
 			);
 		} finally {
 			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );

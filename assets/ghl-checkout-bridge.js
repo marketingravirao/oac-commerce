@@ -1,5 +1,22 @@
 (function () {
 	'use strict';
+	var email = window.sessionStorage.getItem('oac_verified_email');
+	if (email) {
+		var fillEmail = function () {
+			var fields = document.querySelectorAll('input[type="email"], input[name*="email" i], input[id*="email" i]');
+			fields.forEach(function (field) {
+				if (!field.value) {
+					field.value = email;
+					field.dispatchEvent(new Event('input', { bubbles: true }));
+					field.dispatchEvent(new Event('change', { bubbles: true }));
+				}
+			});
+		};
+		fillEmail();
+		if (window.MutationObserver) {
+			new MutationObserver(fillEmail).observe(document.documentElement, { childList: true, subtree: true });
+		}
+	}
 	var match = /^#oac_checkout=([a-f0-9]{64})$/.exec(window.location.hash);
 	if (!match) return;
 	var token = match[1];
@@ -25,6 +42,7 @@
 			}
 			try {
 				window.localStorage.setItem(data.storage_key, JSON.stringify(data.cart));
+				if (data.email) window.sessionStorage.setItem('oac_verified_email', data.email);
 				window.history.replaceState(null, '', window.location.pathname + window.location.search);
 				window.location.reload();
 			} catch (error) {

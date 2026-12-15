@@ -94,6 +94,10 @@ final class Verification {
 		if ( ! $state || $state['until'] <= time() ) {
 			$state = array();
 		}
+		if ( 'change_email' === $op ) {
+			delete_transient( $session );
+			return array( 'pending' => false, 'message' => 'email_changed' );
+		}
 		if ( 'send' === $op && $ready ) {
 			$message = self::send( $session, $input['email'] ?? null );
 			$state = get_transient( $session ) ?: array();
@@ -121,21 +125,47 @@ final class Verification {
 			return array( 'pending' => isset( $state['digest'] ) && $state['attempts'] < 5, 'message' => $message );
 		}
 		$out = array( 'verified' => true, 'message' => $message );
-		if ( $ready && ( 'verified' === $message || 'check' === $op || 'reserve' === $op || 'checkout' === $op ) ) {
-			$throttle = 'oac_lookup_' . self::hash( $cart . $op );
-			if ( get_transient( $throttle ) ) {
-				return array_merge( $out, array( 'message' => 'slow' ) );
-			}
-			set_transient( $throttle, true, 5 );
+		if ( $ready && in_array( $op, array( 'verify', 'verified', 'read', 'add', 'remove', 'accept', 'check', 'reserve', 'checkout' ), true ) ) {
 			$keys = array_keys( $items );
 			$revision = Operations::revision();
-			$result = GHL_API::eligibility( $state['email'], $keys );
+			$eligibility_revision = hash( 'sha256', serialize( array( $keys, $revision ) ) );
+			$cached = $state['eligibility'] ?? null;
+			$result = null;
+			if ( 'checkout' !== $op && is_array( $cached )
+				&& ( $cached['revision'] ?? '' ) === $eligibility_revision
+				&& ( $cached['until'] ?? 0 ) > time()
+				&& is_array( $cached['courses'] ?? null ) ) {
+				$result = $cached['courses'];
+			} else {
+				$result = GHL_API::eligibility( $state['email'], $keys );
+				$state['eligibility'] = array(
+					'revision' => $eligibility_revision,
+					'until' => time() + 300,
+					'courses' => $result,
+				);
+				set_transient( $session, $state, max( 1, $state['until'] - time() ) );
+			}
 			if ( $deadline <= time() || $state['until'] <= time() || $revision !== Operations::revision() ) {
 				return array( 'message' => 'retry' );
 			}
 			$out['courses'] = $result;
-			if ( in_array( $op, array( 'reserve', 'checkout' ), true ) && ! array_diff( $result, array( 'eligible' ) ) ) {
-				$out['message'] = self::reserve( $state['email'], $session, $keys ) ? 'reserved' : 'busy';
+			if ( in_array( $op, array( 'reserve', 'checkout' ), true ) ) {
+				$payable = array();
+				$blocked = false;
+				foreach ( $keys as $key ) {
+					if ( 'eligible' === ( $result[ $key ] ?? null ) ) {
+						$payable[] = $key;
+					} elseif ( 'owned' !== ( $result[ $key ] ?? null ) ) {
+						$blocked = true;
+					}
+				}
+				if ( $blocked ) {
+					$out['message'] = 'review';
+				} elseif ( ! $payable ) {
+					$out['message'] = 'nothing_payable';
+				} else {
+					$out['message'] = self::reserve( $state['email'], $session, $payable ) ? 'reserved' : 'busy';
+				}
 			}
 		}
 		return $out;
@@ -149,5 +179,15 @@ final class Verification {
 			return '';
 		}
 		return self::hash( Config::ids()['location_id'] . '|' . strtolower( trim( $state['email'] ) ) );
+	}
+
+	public static function verified_email( string $cart ): string {
+		$session = 'oac_student_' . self::hash( $cart );
+		$state = get_transient( $session );
+		if ( ! is_array( $state ) || ( $state['until'] ?? 0 ) <= time() || empty( $state['verified'] )
+			|| ! is_string( $state['email'] ?? null ) ) {
+			return '';
+		}
+		return strtolower( trim( $state['email'] ) );
 	}
 }

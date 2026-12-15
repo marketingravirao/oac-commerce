@@ -82,7 +82,7 @@ final class Checkout {
 		$snapshot = array(
 			'until' => time() + self::TTL, 'cart' => hash( 'sha256', serialize( array( $cart, $items, $live_total ) ) ),
 			'location' => Config::ids()['location_id'], 'store' => Config::ids()['store_id'], 'keys' => $keys,
-			'identity' => $identity, 'products' => $native,
+			'identity' => $identity, 'email' => Verification::verified_email( $cart ), 'products' => $native,
 		);
 		if ( ! set_transient( $id, $snapshot, self::TTL ) ) {
 			return 'retry';
@@ -141,6 +141,7 @@ final class Checkout {
 			return array(
 				'storage_key' => self::CART_KEY . $store,
 				'cart' => array( 'products' => $snapshot['products'] ),
+				'email' => is_string( $snapshot['email'] ?? null ) ? $snapshot['email'] : '',
 			);
 		} finally {
 			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', substr( $id, 0, 64 ) ) );

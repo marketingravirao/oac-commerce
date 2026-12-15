@@ -112,4 +112,9 @@ foreach ( array_keys( $store ) as $key ) if ( 0 === strpos( $key, 'oac_limit_' )
 student( 'cart2', 'send' );
 student( 'cart2', 'verify', $otp );
 check( 'busy' === student( 'cart2', 'reserve' )['message'], 'concurrent reservation' );
+$changed = Verification::handle( 'cart1', array( 'op' => 'change_email' ), array( 'a' => 100 ), true, time() + 200 );
+check( false === ( $changed['pending'] ?? true ) && 'email_changed' === $changed['message'], 'change email invalidates identity' );
+$before = $calls;
+check( ! empty( student( 'cart1', 'read' )['verified'] ) === false, 'changed email requires re-verification' );
+check( $before === $calls, 'change email performs no CRM lookup');
 echo "PASS: $checks targeted student checks\n";

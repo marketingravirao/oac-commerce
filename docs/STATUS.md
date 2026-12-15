@@ -235,3 +235,8 @@ PRODUCTION BLOCKER: native GHL checkout and direct native-cart entry cannot be p
 
 ### Phase 5 published-domain configuration
 Added strict HTTPS checkout URL support for both `app.onlineastrologyclasses.com` (preview) and `store.onlineastrologyclasses.com` (published store). Backend, PHP fallback and React Settings validate the hostname; redemption CORS derives exactly from the saved URL. Staging and token replay controls are unchanged.
+
+## Phase 5.1 | streamlined passwordless purchase flow
+Guest course selection is preserved while a polished OTP sign-in gate controls cart/checkout details. Verified identity now triggers one automatic GHL eligibility resolution, with cart-change and session-revision reuse to avoid duplicate calls; change-email clears the identity and cached eligibility. Owned active courses are excluded from the payable total and clearly identified. The final action performs validation, reservation and token issuance without manual eligibility/reservation/check-out buttons.
+Updated the GHL bridge to optionally prefill the verified email client-side; this is convenience only and not identity enforcement. Native Razorpay and GHL checkout remain unchanged.
+21 student, 23 cart, 104 foundation and 32 browser checks plus PHP/JS syntax and production build passed with mocks only. No live GHL, mail, staging or payment verification was performed.

@@ -170,6 +170,60 @@
 	padding-top: 1.25rem;
 	font-size: 0.935rem;
 }
+.oac-cart .oac-student h3 {
+	font: 400 clamp(1.6rem, 3vw, 2.15rem)/1.12 var(--font-heading, 'Instrument Serif', serif);
+	color: var(--ink);
+}
+.oac-cart .oac-student .eyebrow,
+.oac-cart .oc-auth-selection .oc-eyebrow,
+.oac-cart .oc-eyebrow {
+	font: 700 0.72rem/1.2 var(--font-body, sans-serif);
+	letter-spacing: 0.16em;
+	text-transform: uppercase;
+	color: var(--color-accent, #f25543);
+}
+.oac-cart .oc-auth-selection {
+	display: grid;
+	gap: 0.65rem;
+}
+.oac-cart .oc-selected-chip {
+	display: inline-block;
+	width: fit-content;
+	padding: 0.55rem 0.8rem;
+	border: var(--rule);
+	border-radius: var(--radius-pill, 99rem);
+	background: #fff;
+	font-size: 0.88rem;
+}
+.oac-cart .oc-selected-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+}
+.oac-cart .oc-remove-chip {
+	min-height: 44px;
+	background: transparent;
+	border: 0;
+	color: var(--color-red, #b83f2a);
+	padding-inline: 0.25rem;
+	text-decoration: underline;
+	text-underline-offset: 0.2rem;
+}
+.oac-cart .oac-student .oc-change-email {
+	justify-self: start;
+	min-height: 44px;
+	background: transparent;
+	color: var(--ink);
+	border: 0;
+	padding-inline: 0;
+	text-decoration: underline;
+	text-underline-offset: 0.22rem;
+}
+.oac-cart .oac-student .oc-primary {
+	background: linear-gradient(118deg, var(--ink), var(--color-navy, #1f2d5c));
+	width: 100%;
+}
 .oac-cart form,
 .oac-cart label {
 	display: grid;
