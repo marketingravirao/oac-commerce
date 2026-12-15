@@ -1,0 +1,147 @@
+<?php
+// Standalone CLI tests. Namespaced doubles isolate WordPress, credentials and HTTP.
+namespace OAC\Commerce;
+
+if ( 'cli' !== PHP_SAPI ) {
+	http_response_code( 403 );
+	exit;
+}
+if ( defined( 'ABSPATH' ) || defined( 'OAC_GHL_TOKEN' ) ) {
+	exit( 1 );
+}
+define( 'ABSPATH', __DIR__ . '/' );
+
+function verify( $condition, $label ) {
+	global $checks;
+	if ( ! $condition ) {
+		fwrite( STDERR, "FAIL: $label\n" );
+		exit( 1 );
+	}
+	++$checks;
+}
+
+function is_admin() { return true; }
+function add_action( $hook, $callback ) { $GLOBALS['hooks'][ $hook ] = $callback; }
+function add_options_page( $title, $menu, $cap, $slug, $callback ) {
+	verify( 'manage_options' === $cap && is_callable( $callback ), 'settings registration' );
+}
+function current_user_can( $cap ) { return 'manage_options' === $cap && $GLOBALS['admin']; }
+function wp_get_environment_type() { return $GLOBALS['environment']; }
+function is_ssl() { return $GLOBALS['ssl']; }
+function wp_parse_url( $url ) { return parse_url( $url ); }
+function get_option( $key, $default = false ) { return $GLOBALS['options'][ $key ] ?? $default; }
+function update_option( $key, $value, $autoload ) {
+	$GLOBALS['options'][ $key ] = $value;
+	return true;
+}
+function getenv( $key ) { return 'OAC_GHL_TOKEN' === $key ? $GLOBALS['credential'] : false; }
+function wp_unslash( $input ) { return $input; }
+function wp_die( $message ) { throw new \RuntimeException( 'denied' ); }
+function check_admin_referer( $action, $field ) {
+	if ( ( $_POST[ $field ] ?? '' ) !== $action ) {
+		throw new \RuntimeException( 'nonce' );
+	}
+}
+function wp_nonce_field( $action, $name, $referer ) {}
+function submit_button( $text, $type = '' ) {
+	echo '<button type="submit">' . esc_html( $text ) . '</button>';
+}
+function esc_attr( $value ) { return htmlspecialchars( $value, ENT_QUOTES ); }
+function esc_html( $value ) { return esc_attr( $value ); }
+function wp_safe_remote_get( $url, $args ) {
+	global $requests, $response, $credential;
+	++$requests;
+	verify( 'https://services.leadconnectorhq.com/locations/Loc123' === $url, 'fixed destination and saved ID' );
+	verify( 10 === $args['timeout'] && 0 === $args['redirection'] && true === $args['sslverify'], 'transport options' );
+	verify( '2021-07-28' === $args['headers']['Version'] && 'Bearer ' . $credential === $args['headers']['Authorization'], 'location headers' );
+	if ( 'throw' === $response ) {
+		throw new \RuntimeException( $credential );
+	}
+	return $response;
+}
+function is_wp_error( $value ) { return $value instanceof \Exception; }
+function wp_remote_retrieve_response_code( $response ) { return $response[0]; }
+function wp_remote_retrieve_body( $response ) { return $response[1]; }
+
+function render_page() {
+	ob_start();
+	try {
+		Settings::render();
+		return ob_get_contents();
+	} catch ( \RuntimeException $error ) {
+		return $error->getMessage();
+	} finally {
+		ob_end_clean();
+	}
+}
+
+$checks = $requests = 0;
+$admin = $ssl = true;
+$environment = 'staging';
+$host = 'staging.onlineastrologyclasses.com';
+$options = array( 'home' => 'https://' . $host, 'siteurl' => 'https://' . $host . '/wp' );
+$_SERVER['HTTP_HOST'] = $host;
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$credential = false;
+require dirname( __DIR__ ) . '/oac-commerce.php';
+call_user_func( $hooks['admin_menu'] );
+$html = render_page();
+verify( false !== strpos( $html, 'Save identifiers' ) && false !== strpos( $html, 'Test saved location' ), 'both settings actions visible' );
+verify( 0 === $requests && ! isset( $options['oac_commerce_ids'] ), 'passive GET' );
+verify( 'invalid' === GHL_API::test_location(), 'empty location' );
+
+$ids = array( 'location_id' => 'Loc123', 'store_id' => 'Store456' );
+$_SERVER['REQUEST_METHOD'] = 'POST';
+$_POST = array( 'oac_action' => 'save', 'oac_ids' => $ids + array( 'token' => 'discard' ) );
+verify( 'nonce' === render_page() && empty( Config::ids()['location_id'] ), 'missing save nonce' );
+$_POST['oac_nonce'] = 'oac_commerce_save';
+$admin = false;
+verify( 'denied' === render_page() && 'blocked' === GHL_API::test_location(), 'capability' );
+$admin = true;
+$environment = 'production';
+verify( false === strpos( render_page(), '<form' ) && 'blocked' === GHL_API::test_location(), 'production blocked' );
+$environment = 'staging';
+$ssl = false;
+verify( ! Config::staging(), 'HTTP blocked' );
+$ssl = true;
+$_SERVER['HTTP_HOST'] = $host . '.example.org';
+verify( ! Config::staging(), 'host suffix blocked' );
+$_SERVER['HTTP_HOST'] = $host;
+$options['home'] = 'https://example.org';
+verify( ! Config::staging(), 'wrong configured home' );
+$options['home'] = 'https://' . $host;
+foreach ( array( 'http://' . $host, 'https://' . $host . ':8443', 'https://example.org', 'https://user@' . $host ) as $url ) {
+	$options['siteurl'] = $url;
+	verify( 'blocked' === Config::save( $ids ) && 'blocked' === GHL_API::test_location(), 'unsafe site URL rejected' );
+}
+$options['siteurl'] = 'https://' . $host . '/wp';
+verify( false !== strpos( render_page(), 'Identifiers saved' ) && $ids === $options['oac_commerce_ids'], 'allowlisted save' );
+foreach ( array( '../elsewhere', array(), '', "Loc\n" ) as $invalid ) {
+	verify( 'invalid' === Config::save( array( 'location_id' => $invalid, 'store_id' => '' ) ) && Config::ids() === $ids, 'reject invalid ID' );
+}
+$_POST['oac_action'] = 'test';
+verify( 'nonce' === render_page(), 'separate test nonce' );
+verify( 'credential' === GHL_API::test_location(), 'missing credential' );
+$credential = "fake\r\nx: bad";
+verify( 'credential' === GHL_API::test_location() && 0 === $requests, 'invalid credential, no network attempts' );
+$credential = 'fake-' . bin2hex( random_bytes( 12 ) );
+$_POST['oac_nonce'] = 'oac_commerce_test';
+$_POST['oac_ids']['location_id'] = 'Ignored';
+$response = array( 200, '{"location":{"id":"Loc123"}}' );
+verify( false !== strpos( render_page(), 'Connection verified' ) && 1 === $requests, 'matching location' );
+foreach ( array( 301 => 'unexpected', 400 => 'unexpected', 401 => 'unauthorized', 403 => 'forbidden',
+	404 => 'missing', 408 => 'transport', 429 => 'limited', 500 => 'unavailable', 504 => 'transport' ) as $code => $expected ) {
+	$response = array( $code, $credential );
+	verify( $expected === GHL_API::test_location(), "HTTP $code" );
+}
+foreach ( array( '{', '{}', '{"location":{"id":42}}' ) as $body ) {
+	$response = array( 200, $body );
+	verify( 'malformed' === GHL_API::test_location(), 'invalid response' );
+}
+$response = array( 200, '{"location":{"id":"Other"}}' );
+verify( 'mismatch' === GHL_API::test_location(), 'wrong location' );
+foreach ( array( new \Exception( $credential ), 'throw', array( 403, $credential ) ) as $response ) {
+	$html = render_page();
+	verify( false !== strpos( $html, 'notice-error' ) && false === strpos( $html, $credential ), 'redacted failure' );
+}
+echo "PASS: $checks checks using WordPress doubles only.\n";

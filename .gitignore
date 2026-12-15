@@ -1,0 +1,8 @@
+.env
+.env.*
+wp-config.php
+*.log
+*.pem
+*.key
+*.local.php
+*.zip
