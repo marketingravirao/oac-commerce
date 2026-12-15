@@ -11,6 +11,35 @@ final class Config {
 		'store_id'    => '',
 	);
 	private const CHECKOUT_OPTION = 'oac_commerce_checkout_url';
+	private const CHECKOUT_HOSTS = array(
+		'app.onlineastrologyclasses.com',
+		'store.onlineastrologyclasses.com',
+	);
+
+	public static function checkout_origin(): string {
+		$url = self::checkout_url();
+		if ( '' === $url ) {
+			return '';
+		}
+		$parts = wp_parse_url( $url );
+		return 'https://' . strtolower( $parts['host'] );
+	}
+
+	private static function valid_checkout_url( string $url ): bool {
+		if ( '' === $url ) {
+			return true;
+		}
+		if ( strlen( $url ) > 500 ) {
+			return false;
+		}
+		$parts = wp_parse_url( $url );
+		return 'https' === ( $parts['scheme'] ?? '' )
+			&& in_array( strtolower( $parts['host'] ?? '' ), self::CHECKOUT_HOSTS, true )
+			&& 443 === ( $parts['port'] ?? 443 )
+			&& ! isset( $parts['user'] ) && ! isset( $parts['pass'] )
+			&& '' !== ( $parts['path'] ?? '' )
+			&& ! isset( $parts['fragment'] );
+	}
 
 	public static function staging(): bool {
 		if ( 'staging' !== wp_get_environment_type() || ! is_ssl() ) {
@@ -78,9 +107,7 @@ final class Config {
 		if ( ! is_string( $url ) ) {
 			return '';
 		}
-		$parts = wp_parse_url( $url );
-		if ( 'https' !== ( $parts['scheme'] ?? '' ) || 'app.onlineastrologyclasses.com' !== strtolower( $parts['host'] ?? '' )
-			|| isset( $parts['user'] ) || isset( $parts['pass'] ) || '' === ( $parts['path'] ?? '' ) ) {
+		if ( ! self::valid_checkout_url( $url ) ) {
 			return '';
 		}
 		return $url;
@@ -91,10 +118,7 @@ final class Config {
 			return 'blocked';
 		}
 		$url = trim( $url );
-		$parts = $url ? wp_parse_url( $url ) : array();
-		if ( '' !== $url && ( 'https' !== ( $parts['scheme'] ?? '' )
-			|| 'app.onlineastrologyclasses.com' !== strtolower( $parts['host'] ?? '' )
-			|| isset( $parts['user'] ) || isset( $parts['pass'] ) || '' === ( $parts['path'] ?? '' ) ) ) {
+		if ( ! self::valid_checkout_url( $url ) ) {
 			return 'invalid';
 		}
 		return update_option( self::CHECKOUT_OPTION, $url, false ) ? 'saved' : 'save_failed';

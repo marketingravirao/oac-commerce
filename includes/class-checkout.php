@@ -23,13 +23,11 @@ final class Checkout {
 		if ( ! Config::staging() || ! in_array( $request->get_method(), array( 'POST', 'OPTIONS' ), true ) ) {
 			return false;
 		}
-		$url = Config::checkout_url();
-		if ( '' === $url ) {
+		$allowed = Config::checkout_origin();
+		if ( '' === $allowed ) {
 			return false;
 		}
 		$origin = $request->get_header( 'Origin' );
-		$parts = wp_parse_url( $url );
-		$allowed = 'https://' . strtolower( $parts['host'] ?? '' );
 		if ( ! is_string( $origin ) || ! hash_equals( $allowed, rtrim( $origin, '/' ) ) ) {
 			return false;
 		}

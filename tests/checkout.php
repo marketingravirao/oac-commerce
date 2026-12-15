@@ -9,8 +9,10 @@ require __DIR__ . '/../includes/class-checkout.php';
 
 class Rest { public const NS = 'oac-commerce/v1'; }
 class Config {
+	public static $checkout_url = 'https://app.onlineastrologyclasses.com/preview/test';
 	public static function staging() { return true; }
-	public static function checkout_url() { return 'https://app.onlineastrologyclasses.com/preview/test'; }
+	public static function checkout_url() { return self::$checkout_url; }
+	public static function checkout_origin() { return 'https://' . parse_url( self::$checkout_url, PHP_URL_HOST ); }
 	public static function ids() { return array( 'location_id' => 'loc', 'store_id' => 'store' ); }
 }
 class Verification {
@@ -69,6 +71,10 @@ $redeemed = Checkout::redeem( new Request( 'POST', 'https://app.onlineastrologyc
 check( is_array( $redeemed ) && 'cart_details_store' === $redeemed['storage_key'], 'valid single redemption');
 $replay = Checkout::redeem( new Request( 'POST', 'https://app.onlineastrologyclasses.com', array( 'token' => $token ) ) );
 check( $replay instanceof \WP_Error && 410 === $replay->status, 'replay denied' );
+Config::$checkout_url = 'https://store.onlineastrologyclasses.com/checkout';
+check( Checkout::permission( new Request( 'POST', 'https://store.onlineastrologyclasses.com' ) ), 'published store origin allowed' );
+check( ! Checkout::permission( new Request( 'POST', 'https://app.onlineastrologyclasses.com' ) ), 'preview origin denied when store URL active' );
+check( ! Checkout::permission( new Request( 'POST', '' ) ), 'missing origin denied' );
 Catalogue::$live = array();
 check( 'stale' === Checkout::issue( 'cart-id', array( 'master' => 1549900 ), 1549900 ), 'stale live catalogue rejected' );
 echo "PASS: $checks checkout bridge security checks.\n";

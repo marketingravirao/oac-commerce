@@ -74,6 +74,7 @@ final class Rest {
 		$allowed = array( 'revision' );
 		if ( 'settings' === $path ) {
 			$allowed[] = 'ids';
+			$allowed[] = 'checkout_url';
 		} elseif ( 0 === strpos( $path, 'mappings' ) ) {
 			$allowed[] = 'confirmed';
 			if ( 'DELETE' !== $method ) {
@@ -87,7 +88,16 @@ final class Rest {
 		$result = Operations::locked( $body['revision'], static function () use ( $path, $method, $body, $key ) {
 			if ( 'settings' === $path ) {
 				$ids = $body['ids'] ?? null;
-				return is_array( $ids ) && ! array_diff_key( $ids, Config::ids() ) ? Config::save( $ids ) : 'invalid';
+				if ( ! is_array( $ids ) || array_diff_key( $ids, Config::ids() ) ) {
+					return 'invalid';
+				}
+				if ( array_key_exists( 'checkout_url', $body ) ) {
+					$checkout = Config::save_checkout_url( is_string( $body['checkout_url'] ) ? $body['checkout_url'] : '' );
+					if ( 'saved' !== $checkout ) {
+						return $checkout;
+					}
+				}
+				return Config::save( $ids );
 			}
 			if ( 'connection' === $path ) {
 				$code = GHL_API::test_location();
@@ -128,6 +138,7 @@ final class Rest {
 		$out = array( 'revision' => Operations::revision(), 'status' => Operations::diagnostics( $data ) );
 		if ( 'settings' === $path ) {
 			$out['ids'] = Config::ids();
+			$out['checkout_url'] = Config::checkout_url();
 		} elseif ( 'overview' === $path ) {
 			$out['total'] = count( $rows );
 			$out['incomplete'] = count( array_filter( $rows, static function ( $row ) {

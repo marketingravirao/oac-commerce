@@ -173,15 +173,20 @@ function Summary({ data, diagnostics }) {
 }
 function Settings({ data, run, busy }) {
 	const [ids, set] = useState(data.ids),
+		[checkoutUrl, setCheckoutUrl] = useState(data.checkout_url || ''),
 		s = data.status;
-	const dirty = Object.keys(ids).some((k) => ids[k] !== data.ids[k]);
+	const dirty = Object.keys(ids).some((k) => ids[k] !== data.ids[k]) || checkoutUrl !== (data.checkout_url || '');
 	const valid = (k) => (k === 'store_id' && !ids[k]) || /^[a-zA-Z0-9]{1,64}$/.test(ids[k]);
+	const validCheckout = (url) => !url || (
+		url.length <= 500 &&
+		/^https:\/\/(?:app|store)\.onlineastrologyclasses\.com\/[^\s#]*$/.test(url)
+	);
 	return (
 		<div className="panels">
 			<form
 				onSubmit={(e) => {
 					e.preventDefault();
-					if (dirty) run('settings', 'PUT', { ids }, 'Settings saved.');
+					if (dirty) run('settings', 'PUT', { ids, checkout_url: checkoutUrl }, 'Settings saved.');
 				}}
 			>
 				{['location_id', 'store_id'].map((k, i) => (
@@ -207,12 +212,29 @@ function Settings({ data, run, busy }) {
 						</small>
 					</Card>
 				))}
+				<Card title="GHL checkout bridge" icon={ArrowUpRight}>
+					<label>
+						Checkout URL
+						<input
+							type="url"
+							value={checkoutUrl}
+							onChange={(e) => setCheckoutUrl(e.target.value)}
+							disabled={busy}
+							aria-invalid={!validCheckout(checkoutUrl)}
+							maxLength={500}
+						/>
+					</label>
+					{!validCheckout(checkoutUrl) && (
+						<p role="alert">Use an HTTPS URL on app.onlineastrologyclasses.com or store.onlineastrologyclasses.com.</p>
+					)}
+					<small>Used only for the native GHL checkout handoff and redemption origin.</small>
+				</Card>
 				<div className="line spread tw-gap-3">
 					{busy ? 'Updating…' : dirty ? 'Unsaved changes' : 'Saved settings'}
 					<Button
 						type="submit"
 						variant="primary"
-						disabled={busy || !dirty || !Object.keys(ids).every(valid)}
+						disabled={busy || !dirty || !Object.keys(ids).every(valid) || !validCheckout(checkoutUrl)}
 					>
 						Save settings
 					</Button>

@@ -95,7 +95,7 @@ final class Settings {
 			<input type="hidden" name="oac_action" value="checkout">
 			<p><label for="oac-checkout">Checkout URL</label><br>
 				<input class="regular-text" id="oac-checkout" name="oac_checkout_url" type="url"
-					maxlength="500" pattern="https://app\.onlineastrologyclasses\.com/.+" value="<?php echo esc_attr( Config::checkout_url() ); ?>"></p>
+					maxlength="500" pattern="https://(app|store)\.onlineastrologyclasses\.com/[^?#]+" value="<?php echo esc_attr( Config::checkout_url() ); ?>"></p>
 			<?php submit_button( 'Save checkout URL', 'secondary' ); ?>
 		</form>
 		</div>

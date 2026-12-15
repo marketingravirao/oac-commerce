@@ -144,6 +144,25 @@ foreach ( array( 'http://' . $host, 'https://' . $host . ':8443', 'https://examp
 }
 $options['siteurl'] = 'https://' . $host . '/wp';
 verify( false !== strpos( render_page(), 'Identifiers saved' ) && $ids === $options['oac_commerce_ids'], 'allowlisted save' );
+foreach ( array(
+	'https://app.onlineastrologyclasses.com/preview/checkout',
+	'https://store.onlineastrologyclasses.com/',
+) as $checkout_url ) {
+	verify( 'saved' === Config::save_checkout_url( $checkout_url ), 'allowlisted checkout URL' );
+	verify( $checkout_url === Config::checkout_url(), 'validated checkout URL retained' );
+	verify( 'https://' . parse_url( $checkout_url, PHP_URL_HOST ) === Config::checkout_origin(), 'exact checkout origin derived' );
+}
+foreach ( array(
+	'http://store.onlineastrologyclasses.com/',
+	'https://evil.onlineastrologyclasses.com/',
+	'https://store.onlineastrologyclasses.com.evil.example/',
+	'https://store.onlineastrologyclasses.com:8443/',
+	'https://user@store.onlineastrologyclasses.com/',
+	'https://store.onlineastrologyclasses.com/#fragment',
+	'javascript://store.onlineastrologyclasses.com/',
+) as $checkout_url ) {
+	verify( 'invalid' === Config::save_checkout_url( $checkout_url ), 'reject invalid checkout URL' );
+}
 foreach ( array( '../elsewhere', array(), '', "Loc\n" ) as $invalid ) {
 	verify( 'invalid' === Config::save( array( 'location_id' => $invalid, 'store_id' => '' ) ) && Config::ids() === $ids, 'reject invalid ID' );
 }
