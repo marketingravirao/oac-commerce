@@ -138,6 +138,8 @@
 			invalid_code: 'Invalid or expired code. Try again or request a new one.',
 			retry: 'Verification unavailable. Please retry.',
 			busy: 'Another session has reserved a course. Try again later.',
+			configuration: 'Checkout is not configured. Please contact support.',
+			stale: 'Course prices or availability changed. Review the cart and try again.',
 			review: 'One or more courses need a manual review.',
 			nothing_payable: 'All selected courses are already owned. There is nothing to pay.',
 			email_changed: 'Use a new email address to verify and continue.',
@@ -184,6 +186,8 @@
 		} else {
 			panel.append(node('h3', 'Verified student'));
 			panel.append(part('p', 'success', student.email ? 'Signed in as ' + student.email : 'Email verified'));
+			if (['busy', 'retry', 'stale', 'configuration'].includes(student.message))
+				panel.append(notice);
 			const owned = student.courses
 				? Object.entries(student.courses).filter(([, state]) => state === 'owned')
 				: [];
@@ -261,7 +265,7 @@
 			}
 			cart = data;
 			if (cart.student && cart.student.checkout) {
-				window.location.assign(cart.student.checkout);
+				window.location.href = cart.student.checkout;
 				return;
 			}
 			roots.forEach((r) =>
