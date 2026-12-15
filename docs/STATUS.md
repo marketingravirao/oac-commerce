@@ -1,6 +1,6 @@
 # OAC Commerce development status
 
-**15 December 2026 · Phase 2.2 local build complete · Awaiting review**
+**15 December 2026 · Phase 3 local cart milestone complete · Awaiting review**
 
 At discovery, read all 12 sections of `../../START.md` in the shared workspace. That brief sits outside both repositories. This review covered local files and Git metadata only. No code, deployment, remote API calls, payments, workflow changes or settings changes. No runtime tests performed.
 
@@ -214,3 +214,11 @@ Redesigned all four pages with scoped design tokens, a local shadcn/ui Sheet ada
 - Outstanding: real WordPress shell and other-plugin isolation, keyboard and screen-reader review, real permissions, locks and logs, previous Phase 2 acceptance tasks. Recheck loaders after package upgrades. See [staging checklist](../README.md#manual-phase-22-staging-verification-after-approval).
 
 Stopped at the local visual and technical review gate. No deployment, Git commit, push or Phase 3 work.
+
+## Phase 3 | Local v0.5.0
+
+Implemented [oac_cart], persistent session isolation, CSRF protection, one item per course, server-side INR totals and changed-price confirmation. All 23 cart checks passed. A mocked mobile browser smoke test had already passed before the stop request. Further browser testing and release verification are deferred to consolidated staging acceptance. No deployment. Awaiting the next phase.
+
+## Phase 4 | v0.6.0 local student verification
+Cart-bound email codes (10 minutes, five attempts, 60-second resend interval, hourly limits), 15-minute verified sessions and five-minute student/course holds. CRM association and LMS pagination fail closed. Paid active access includes the expiry date in Asia/Kolkata pending owner confirmation. Expired or uncertain access requires review. Mixed carts retain blocked items for explicit removal.
+18 targeted mock checks passed after distinguishing duplicate records from repeated pages in the fixture. Syntax checks passed. Browser, full regression, actual email delivery, GHL response shapes and real concurrent sessions remain unverified. The theme directory was absent, so styles inherit from the site and cart. No handoff, payments, enrolment or deployment.

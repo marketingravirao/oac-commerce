@@ -4,7 +4,7 @@ namespace OAC\Commerce;
 defined( 'ABSPATH' ) || exit;
 
 final class Config {
-	private const HOST = 'staging.onlineastrologyclasses.com';
+	public const HOST = 'staging.onlineastrologyclasses.com';
 	public const OPTION = 'oac_commerce_ids';
 	private const EMPTY_IDS = array(
 		'location_id' => '',

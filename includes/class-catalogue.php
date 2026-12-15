@@ -67,6 +67,47 @@ final class Catalogue {
 		if ( ! current_user_can( 'manage_options' ) || ! Config::staging() ) {
 			return array( 'error' => 'blocked' );
 		}
+		return self::snapshot( $refresh );
+	}
+
+	private static $refilling = false;
+
+	public static function refilling(): bool {
+		return self::$refilling;
+	}
+
+	// Only enabled public fields leave this method. Visitors cannot force a refresh.
+	public static function storefront( &$remaining ): array {
+		$remaining = 0;
+		if ( ! Config::staging() ) {
+			return array();
+		}
+		$data = self::snapshot( false );
+		if ( 'refresh' === ( $data['error'] ?? null ) && array_filter( array_column( Mappings::all(), 'enabled' ) ) ) {
+			$data = Operations::locked( Operations::revision(), static function () {
+				if ( get_transient( 'oac_refill_wait' ) ) {
+					return array();
+				}
+				set_transient( 'oac_refill_wait', 1, 60 );
+				self::$refilling = true;
+				try {
+					$fresh = self::snapshot( true );
+					Operations::record( 'refresh', $fresh['error'] ?? 'refreshed' );
+					return $fresh;
+				} finally {
+					self::$refilling = false;
+				}
+			} );
+		}
+		$remaining = max( 0, ( $data['time'] ?? 0 ) + self::TTL - time() );
+		$public = array();
+		foreach ( $data['courses'] ?? array() as $key => $course ) {
+			$public[ $key ] = array_intersect_key( $course, array_flip( array( 'key', 'name', 'amount_minor', 'currency' ) ) );
+		}
+		return $public;
+	}
+
+	private static function snapshot( bool $refresh ): array {
 		$ids = Config::ids();
 		$rows = Mappings::all();
 		$hash = hash( 'sha256', serialize( array( $ids, $rows ) ) );

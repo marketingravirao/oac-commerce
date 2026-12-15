@@ -4,6 +4,7 @@ namespace OAC\Commerce;
 defined( 'ABSPATH' ) || exit;
 
 final class GHL_API {
+	use Enrolment;
 	private const LOCATION_VERSION = '2021-07-28';
 	private const PAGE_SIZE = 50;
 
@@ -89,8 +90,9 @@ final class GHL_API {
 	}
 
 	// Only internal callers construct paths. Never forward headers, raw bodies or transport errors.
-	private static function get( string $path, string $version ) {
-		if ( ! current_user_can( 'manage_options' ) || ! Config::staging() ) {
+	private static function get( string $path, string $version, bool $student_read = false ) {
+		$store_read = 'v3' === $version && Catalogue::refilling() && 0 === strpos( $path, '/products/' );
+		if ( ! Config::staging() || ( ! $student_read && ! $store_read && ! current_user_can( 'manage_options' ) ) ) {
 			return 'blocked';
 		}
 		$id = Config::ids()['location_id'];

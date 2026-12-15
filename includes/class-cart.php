@@ -1,0 +1,136 @@
+<?php
+namespace OAC\Commerce;
+
+defined( 'ABSPATH' ) || exit;
+
+final class Cart {
+	private const COOKIE = '__Host-oac_cart';
+	private const TTL = 86400;
+
+	public static function register(): void {
+		add_shortcode( 'oac_cart', array( self::class, 'render' ) );
+		foreach ( array( 'wp_ajax_oac_cart', 'wp_ajax_nopriv_oac_cart' ) as $hook ) {
+			add_action( $hook, array( self::class, 'endpoint' ) );
+		}
+	}
+
+	public static function render(): string {
+		if ( ! Config::staging() ) {
+			return '';
+		}
+		$url = plugin_dir_url( PLUGIN_FILE ) . 'assets/cart.';
+		wp_enqueue_style( 'oac-cart', $url . 'css', array(), VERSION );
+		wp_enqueue_script( 'oac-cart', $url . 'js', array(), VERSION, true );
+		return '<section class="oac-cart" data-url="' . esc_url( admin_url( 'admin-ajax.php' ) ) . '"><p role="status">Loading courses…</p></section>';
+	}
+
+	public static function endpoint(): void {
+		nocache_headers();
+		header( 'Cache-Control: private, no-store' );
+		$result = self::handle( wp_unslash( $_POST ) );
+		wp_send_json( $result, $result['status'] ?? 200 );
+	}
+
+	public static function handle( array $input ): array {
+		$deny = array( 'status' => 403, 'error' => 'Reload the page to start a new cart session.' );
+		if ( ! Config::staging() || 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' )
+			|| 'https://' . Config::HOST !== ( $_SERVER['HTTP_ORIGIN'] ?? '' )
+			|| '1' !== ( $_SERVER['HTTP_X_OAC_CART'] ?? '' ) ) {
+			return $deny;
+		}
+		$op = $input['op'] ?? '';
+		$key = $input['key'] ?? '';
+		$invalid = array( 'status' => 400, 'error' => 'Invalid cart request.' );
+		if ( ! in_array( $op, array( 'read', 'add', 'remove', 'accept', 'send', 'verify', 'check', 'reserve' ), true )
+			|| array_diff( array_keys( $input ), array( 'action', 'op', 'key', 'revision', 'email', 'code' ) )
+			|| ! is_string( $key ) || ( in_array( $op, array( 'add', 'remove' ), true )
+				? ! preg_match( '/^[a-z][a-z0-9_-]{0,63}$/D', $key ) : '' !== $key ) ) {
+			return $invalid;
+		}
+		$secret = wp_salt( 'auth' );
+		$cookie = $_COOKIE[ self::COOKIE ] ?? '';
+		$valid = is_string( $cookie ) && preg_match( '/^([0-9a-f]{64})\.([0-9]{10})\.([0-9a-f]{64})$/D', $cookie, $parts )
+			&& $parts[2] > time() && hash_equals( hash_hmac( 'sha256', $parts[1] . '.' . $parts[2], $secret ), $parts[3] );
+		if ( ! $valid ) {
+			if ( 'read' !== $op ) {
+				return $deny;
+			}
+			$expires = time() + self::TTL;
+			$prefix = bin2hex( random_bytes( 32 ) ) . '.' . $expires;
+			$cookie = $prefix . '.' . hash_hmac( 'sha256', $prefix, $secret );
+			if ( ! setcookie( self::COOKIE, $cookie, array(
+				'expires' => $expires, 'path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => 'Lax',
+			) ) ) {
+				return $deny;
+			}
+		} else {
+			$expires = (int) $parts[2];
+		}
+		$scope = $cookie . '|' . serialize( Config::ids() ) . '|' . get_current_user_id();
+		$csrf = hash_hmac( 'sha256', 'csrf|' . $scope, $secret );
+		$token = $_SERVER['HTTP_X_OAC_CSRF'] ?? '';
+		if ( 'read' !== $op && ( ! is_string( $token ) || ! hash_equals( $csrf, $token ) ) ) {
+			return $deny;
+		}
+
+		$courses = Catalogue::storefront( $remaining );
+		$deadline = time() + $remaining;
+		$id = 'oac_cart_' . hash( 'sha256', $scope );
+		global $wpdb;
+		$lock = substr( $id, 0, 64 );
+		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s,0)', $lock ) ) ) {
+			return array( 'status' => 409, 'error' => 'Cart is busy. Reload to retry.' );
+		}
+		try {
+			$items = get_transient( $id );
+			$items = is_array( $items ) ? $items : array();
+			$revision = self::revision( $items, $courses );
+			if ( 'read' !== $op && ( $input['revision'] ?? '' ) !== $revision ) {
+				return array( 'status' => 409, 'error' => 'Cart or prices changed. Reload to review.' );
+			}
+			$before = $items;
+			if ( 'add' === $op ) {
+				if ( ! isset( $courses[ $key ] ) ) {
+					return $invalid;
+				}
+				// A repeated add must never acknowledge a changed price.
+				$items[ $key ] = $items[ $key ] ?? $courses[ $key ]['amount_minor'];
+			} elseif ( 'remove' === $op ) {
+				unset( $items[ $key ] );
+			} elseif ( 'accept' === $op ) {
+				foreach ( $items as $course => $amount ) {
+					if ( ! isset( $courses[ $course ] ) ) {
+						return $invalid;
+					}
+					$items[ $course ] = $courses[ $course ]['amount_minor'];
+				}
+			}
+			$total = 0;
+			$changed = false;
+			foreach ( $items as $course => $amount ) {
+				$current = $courses[ $course ]['amount_minor'] ?? null;
+				if ( null === $current || $current > PHP_INT_MAX - $total ) {
+					$total = null;
+					break;
+				}
+				$changed = $changed || $amount !== $current;
+				$total += $current;
+			}
+			if ( $items !== $before && ! set_transient( $id, $items, max( 1, $expires - time() ) ) ) {
+				return array( 'status' => 503, 'error' => 'Could not save cart. Reload and try again.' );
+			}
+			return array(
+				'student' => Verification::handle( $id, $input, $items, ! empty( $items ) && ! $changed && null !== $total, $deadline ),
+				'remaining' => max( 1, $deadline - time() ), 'csrf' => $csrf, 'revision' => self::revision( $items, $courses ),
+				'courses' => $courses, 'items' => $items, 'currency' => 'INR',
+				'changed' => $changed, 'total_minor' => $total,
+			);
+		} finally {
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
+		}
+	}
+
+	private static function revision( array $items, array $courses ): string {
+		return hash( 'sha256', serialize( array( $items, $courses ) ) );
+	}
+}
