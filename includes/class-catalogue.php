@@ -123,7 +123,9 @@ final class Catalogue {
 		$data = self::snapshot( false );
 		$public = array();
 		foreach ( $data['courses'] ?? array() as $key => $course ) {
+			$row = Mappings::all()[ $key ] ?? array();
 			$public[ $key ] = array_intersect_key( $course, array_flip( array( 'key', 'name', 'amount_minor', 'currency' ) ) );
+			$public[ $key ]['post'] = (int) ( $row['post'] ?? 0 );
 		}
 		return $public;
 	}

@@ -7,6 +7,7 @@
 		'.' +
 		String(minor % 100).padStart(2, '0');
 	let cart, busy = false;
+	let pendingPostAdd = 0;
 	function node(tag, text) {
 		const el = document.createElement(tag);
 		if (text !== undefined) el.textContent = text;
@@ -134,57 +135,23 @@
 		const panel = node('section');
 		panel.className = 'oac-student';
 		const messages = {
-			sent: 'Check your email for a six-digit code. It expires in 10 minutes.',
-			wait: 'Please wait before requesting another code.',
-			invalid: 'Enter a valid email address.',
-			invalid_code: 'Invalid or expired code. Try again or request a new one.',
-			retry: 'Verification unavailable. Please retry.',
 			busy: 'Another session has reserved a course. Try again later.',
 			configuration: 'Checkout is not configured. Please contact support.',
 			stale: 'Course prices or availability changed. Review the cart and try again.',
 			review: 'One or more courses need a manual review.',
 			nothing_payable: 'All selected courses are already owned. There is nothing to pay.',
-			email_changed: 'Use a new email address to verify and continue.',
 		};
 		const notice = node('p', messages[student.message] || '');
 		notice.setAttribute('role', 'status');
-		notice.className = student.message === 'sent' ? 'oc-success' : 'oc-warning';
-		function form(type) {
-			const otp = type === 'code',
-				f = node('form'),
-				label = node('label', otp ? 'Verification code' : 'Email address'),
-				input = node('input');
-			input.required = true;
-			input.type = otp ? 'text' : 'email';
-			input.autocomplete = otp ? 'one-time-code' : 'email';
-			if (otp) {
-				input.pattern = '[0-9]{6}';
-				input.inputMode = 'numeric';
-				input.maxLength = 6;
-			}
-			const submit = node(
-				'button',
-				otp ? 'Verify & continue' : 'Send verification code',
-			);
-			submit.type = 'submit';
-			label.append(input);
-			f.append(label, submit);
-			f.onsubmit = (e) => {
-				e.preventDefault();
-				update(otp ? 'verify' : 'send', '', { [type]: input.value.trim() });
-			};
-			panel.append(f);
-		}
+		notice.className = 'oc-warning';
 		if (!student.verified) {
 			panel.append(part('p', 'eyebrow', 'Passwordless sign in'));
-			panel.append(node('h3', 'Verify your email'));
-			panel.append(node('p', 'We’ll check your enrolments and prepare only the courses you need to pay for.'));
-			if (student.message && student.message !== 'email_changed') panel.append(notice);
-			if (student.pending) {
-				form('code');
-			} else {
-				form('email');
-			}
+			panel.append(node('h3', 'Sign in to continue'));
+			panel.append(node('p', 'Authentication protects course ownership, avoids duplicate purchases and keeps learning access in one account.'));
+			const login = node('a', 'Login or create account');
+			login.href = '/login/';
+			login.className = 'oc-primary';
+			panel.append(login);
 		} else {
 			panel.append(node('h3', 'Verified student'));
 			panel.append(part('p', 'success', student.email ? 'Signed in as ' + student.email : 'Email verified'));
@@ -202,9 +169,6 @@
 				panel.append(part('p', 'warning', reviewed.map(([key]) => cart.courses[key]?.name || key).join(', ') + ' could not be confirmed and was excluded from the payable total. Remove it or contact support before checkout.'));
 			const blocked = student.courses && Object.values(student.courses).some((state) => state === 'review');
 			const payable = cart.payable_total_minor || 0;
-			const change = button('Change email', 'change_email');
-			change.className = 'oc-change-email';
-			panel.append(change);
 			if (cart.changed)
 				panel.append(node('p', 'Accept the updated prices before checkout.'));
 			else if (owned.length && !payable)
@@ -270,6 +234,15 @@
 				window.location.href = cart.student.checkout;
 				return;
 			}
+			if (op === 'read') {
+				const postId = Number(new URLSearchParams(window.location.search).get('oac_post'));
+				if (postId) {
+					const key = Object.keys(cart.courses).find((courseKey) => cart.courses[courseKey].post === postId);
+					if (key && !Object.prototype.hasOwnProperty.call(cart.items, key)) {
+						pendingPostAdd = key;
+					}
+				}
+			}
 			roots.forEach((r) =>
 				draw(r, ['add', 'remove', 'accept'].includes(op) ? 'Cart updated.' : ''),
 			);
@@ -283,6 +256,12 @@
 		} finally {
 			busy = false;
 			roots.forEach((r) => r.removeAttribute('aria-busy'));
+			if (pendingPostAdd) {
+				const key = pendingPostAdd;
+				pendingPostAdd = 0;
+				update('add', key);
+				return;
+			}
 			if (focusRoot) {
 				focusRoot.tabIndex = -1;
 				(

@@ -55,11 +55,14 @@ final class Cart {
 		$op = $input['op'] ?? '';
 		$key = $input['key'] ?? '';
 		$invalid = array( 'status' => 400, 'error' => 'Invalid cart request.' );
-		if ( ! in_array( $op, array( 'read', 'add', 'remove', 'accept', 'send', 'verify', 'check', 'reserve', 'checkout', 'change_email' ), true )
+		if ( ! in_array( $op, array( 'read', 'add', 'remove', 'accept', 'checkout' ), true )
 			|| array_diff( array_keys( $input ), array( 'action', 'op', 'key', 'revision', 'email', 'code' ) )
 			|| ! is_string( $key ) || ( in_array( $op, array( 'add', 'remove' ), true )
 				? ! preg_match( '/^[a-z][a-z0-9_-]{0,63}$/D', $key ) : '' !== $key ) ) {
 			return $invalid;
+		}
+		if ( in_array( $op, array( 'add', 'remove', 'accept', 'checkout' ), true ) && ! is_user_logged_in() ) {
+			return array( 'status' => 401, 'error' => 'Sign in to add courses or continue to checkout.' );
 		}
 		$secret = wp_salt( 'auth' );
 		$cookie = $_COOKIE[ self::COOKIE ] ?? '';
@@ -133,7 +136,39 @@ final class Cart {
 			if ( $items !== $before && ! set_transient( $id, $items, max( 1, $expires - time() ) ) ) {
 				return array( 'status' => 503, 'error' => 'Could not save cart. Reload and try again.' );
 			}
-			$student = Verification::handle( $id, $input, $items, ! empty( $items ) && ! $changed && null !== $total, $deadline );
+			if ( is_user_logged_in() ) {
+				$user = wp_get_current_user();
+				$email = sanitize_email( $user->user_email );
+				$result = ! empty( $items ) && ! $changed && null !== $total
+					? Account::refresh_course_states( array_keys( $items ) )
+					: array();
+				$student = array(
+					'verified' => true,
+					'email' => $email,
+					'courses' => $result,
+					'message' => '',
+				);
+				if ( 'checkout' === $op ) {
+					$payable = array();
+					$blocked = false;
+					foreach ( array_keys( $items ) as $course ) {
+						if ( 'eligible' === ( $result[ $course ] ?? null ) ) {
+							$payable[] = $course;
+						} elseif ( 'owned' !== ( $result[ $course ] ?? null ) ) {
+							$blocked = true;
+						}
+					}
+					if ( $blocked ) {
+						$student['message'] = 'review';
+					} elseif ( ! $payable ) {
+						$student['message'] = 'nothing_payable';
+					} else {
+						$student['message'] = Verification::reserve_courses( $email, $payable ) ? 'reserved' : 'busy';
+					}
+				}
+			} else {
+				$student = array( 'verified' => false, 'courses' => array(), 'message' => '' );
+			}
 			$payable_items = array();
 			$payable_total = 0;
 			foreach ( $items as $course => $amount ) {

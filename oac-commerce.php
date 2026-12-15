@@ -15,7 +15,7 @@ defined( 'ABSPATH' ) || exit;
 const VERSION = '0.7.0';
 const PLUGIN_FILE = __FILE__;
 
-foreach ( array( 'config', 'enrolment', 'verification', 'ghl-api', 'mappings', 'catalogue', 'operations', 'rest', 'checkout', 'cart' ) as $module ) {
+foreach ( array( 'config', 'enrolment', 'verification', 'ghl-api', 'mappings', 'catalogue', 'operations', 'rest', 'checkout', 'account', 'cart' ) as $module ) {
 	require_once __DIR__ . '/includes/class-' . $module . '.php';
 }
 unset( $module );
@@ -24,6 +24,7 @@ add_action( 'rest_api_init', array( Rest::class, 'register' ) );
 add_action( 'plugins_loaded', array( Catalogue::class, 'register' ) );
 add_action( 'init', array( Cart::class, 'register' ) );
 add_action( 'rest_api_init', array( Checkout::class, 'routes' ) );
+add_action( 'init', array( Account::class, 'register' ) );
 
 if ( is_admin() ) {
 	require_once __DIR__ . '/includes/class-settings.php';

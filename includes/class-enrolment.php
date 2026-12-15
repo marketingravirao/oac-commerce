@@ -145,4 +145,56 @@ trait Enrolment {
 			return $review;
 		}
 	}
+
+	public static function contact_status( string $email ): string {
+		try {
+			$location = Config::ids()['location_id'];
+			$lookup = self::student_get( '/contacts/lookup', array( 'locationId' => $location, 'email' => $email ) );
+			$contacts = $lookup->contacts ?? null;
+			if ( ! is_array( $contacts ) || count( $contacts ) > 1
+				|| ! empty( $lookup->nextCursor ) || ! empty( $lookup->hasMore )
+				|| ( $lookup->total ?? count( $contacts ) ) !== count( $contacts ) ) {
+				return 'ambiguous';
+			}
+			if ( ! $contacts ) {
+				return 'new';
+			}
+			$c = $contacts[0];
+			$id = $c->id ?? null;
+			if ( ! is_string( $id ) || ! preg_match( '/^[A-Za-z0-9_-]+$/D', $id )
+				|| $location !== ( $c->locationId ?? null )
+				|| strtolower( trim( $email ) ) !== strtolower( $c->email ?? '' ) ) {
+				return 'ambiguous';
+			}
+			return 'existing';
+		} catch ( \Throwable $e ) {
+			return 'ambiguous';
+		}
+	}
+
+	public static function resolve_contact( string $email ): array {
+		try {
+			$location = Config::ids()['location_id'];
+			$lookup = self::student_get( '/contacts/lookup', array( 'locationId' => $location, 'email' => $email ) );
+			$contacts = $lookup->contacts ?? null;
+			if ( ! is_array( $contacts ) || count( $contacts ) > 1
+				|| ! empty( $lookup->nextCursor ) || ! empty( $lookup->hasMore )
+				|| ( $lookup->total ?? count( $contacts ) ) !== count( $contacts ) ) {
+				return array( 'status' => 'ambiguous' );
+			}
+			if ( ! $contacts ) {
+				return array( 'status' => 'new' );
+			}
+			$c = $contacts[0];
+			$id = $c->id ?? null;
+			if ( ! is_string( $id ) || ! preg_match( '/^[A-Za-z0-9_-]+$/D', $id )
+				|| $location !== ( $c->locationId ?? null )
+				|| strtolower( trim( $email ) ) !== strtolower( $c->email ?? '' ) ) {
+				return array( 'status' => 'ambiguous' );
+			}
+			return array( 'status' => 'existing', 'id' => $id );
+		} catch ( \Throwable $e ) {
+			return array( 'status' => 'ambiguous' );
+		}
+	}
 }

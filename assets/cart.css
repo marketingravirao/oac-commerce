@@ -214,6 +214,16 @@
 .oac-cart button:hover {
 	background: var(--color-navy, #1f2d5c);
 }
+.oac-cart .oac-student a.oc-primary {
+	display: flex;
+	min-height: 3.1rem;
+	align-items: center;
+	justify-content: center;
+	border-radius: var(--radius-pill, 99rem);
+	background: var(--ink);
+	color: #fff;
+	text-decoration: none;
+}
 .oac-cart .oc-row button {
 	grid-area: action;
 	justify-self: end;

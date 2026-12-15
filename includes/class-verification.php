@@ -7,6 +7,28 @@ final class Verification {
 		return hash_hmac( 'sha256', $value, wp_salt( 'auth' ) );
 	}
 
+	public static function send_challenge( string $email ): string {
+		return self::send( 'oac_account_' . self::hash( strtolower( trim( $email ) ) ), $email );
+	}
+
+	public static function verify_challenge( string $email, string $code ): bool {
+		$session = 'oac_account_' . self::hash( strtolower( trim( $email ) ) );
+		$state = get_transient( $session );
+		if ( ! is_array( $state ) || ( $state['until'] ?? 0 ) <= time()
+			|| ! isset( $state['digest'] ) || ( $state['attempts'] ?? 0 ) >= 5
+			|| strtolower( trim( $state['email'] ?? '' ) ) !== strtolower( trim( $email ) ) ) {
+			return false;
+		}
+		$state['attempts'] = (int) $state['attempts'] + 1;
+		set_transient( $session, $state, max( 1, $state['until'] - time() ) );
+		if ( ! preg_match( '/^\d{6}$/D', $code )
+			|| ! hash_equals( $state['digest'], self::hash( $session . $state['email'] . $code ) ) ) {
+			return false;
+		}
+		delete_transient( $session );
+		return true;
+	}
+
 	private static function send( string $session, $input ): string {
 		$email = is_string( $input ) ? strtolower( trim( $input ) ) : '';
 		if ( ! is_email( $email ) || strlen( $email ) > 254 ) {
@@ -84,6 +106,11 @@ final class Verification {
 		} finally {
 			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $identity ) );
 		}
+	}
+
+	public static function reserve_courses( string $email, array $keys ): bool {
+		$session = 'oac_customer_' . self::hash( Config::ids()['location_id'] . '|' . $email );
+		return self::reserve( $email, $session, $keys );
 	}
 
 	public static function handle( string $cart, array $input, array $items, bool $ready, int $deadline ): array {
