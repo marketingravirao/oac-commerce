@@ -17,6 +17,8 @@ class Config {
 }
 class Verification {
 	public static function identity_hash( $cart ) { return str_repeat('a', 64); }
+	public static function hash_identity( $location, $email ) { return str_repeat('a', 64); }
+	public static function verified_email( $cart ) { return ''; }
 }
 class Catalogue {
 	public static $live = array();
@@ -62,7 +64,7 @@ Catalogue::$live = array(
 );
 check( ! Checkout::permission( new Request( 'POST', 'https://evil.example' ) ), 'foreign origin denied' );
 check( Checkout::permission( new Request( 'OPTIONS' ) ), 'approved origin allowed' );
-$issued = Checkout::issue( 'cart-id', array( 'master' => 1549900 ), 1549900 );
+$issued = Checkout::issue( 'cart-id', array( 'master' => 1549900 ), 1549900, 'mj2@myriadsolutionz.com' );
 check( is_array( $issued ) && false !== strpos( $issued['redirect'], '#oac_checkout=' ), 'opaque fragment redirect issued' );
 $parts = parse_url( $issued['redirect'] );
 $token = substr( $parts['fragment'] ?? '', strlen( 'oac_checkout=' ) );

@@ -244,3 +244,6 @@ Updated the GHL bridge to optionally prefill the verified email client-side; thi
 ## Phase 5.1 review gate | account-first authentication
 Added a restricted `oac_customer` WordPress role, 30-day remembered authentication, secure logout, OTP account endpoints and GHL contact resolution. Existing accounts in privileged roles are denied. Cart course additions now require native WordPress authentication; cart OTP has been removed. The theme header, login modal, account routes and course purchase actions are integrated directly, with private/cache-safe account rendering and no WooCommerce.
 One focused account security batch and PHP syntax validation are required before review. Live email delivery, GHL linking, real WordPress sessions, mail and payment behavior remain unverified. Duplicate-payment prevention remains unresolved at the GHL payment boundary.
+
+### Account-first checkout binding
+Fixed checkout token issuance for native WordPress customers: it now binds the short-lived token to the authenticated account email instead of requiring the legacy cart OTP session. Existing replay, live-price and staging checks remain unchanged.

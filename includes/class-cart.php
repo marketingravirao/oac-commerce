@@ -196,7 +196,7 @@ final class Cart {
 						'status' => 409,
 					);
 				}
-				$issued = Checkout::issue( $id, $payable_items, $payable_total );
+				$issued = Checkout::issue( $id, $payable_items, $payable_total, $email );
 				if ( is_string( $issued ) ) {
 					$student['message'] = $issued;
 				} else {

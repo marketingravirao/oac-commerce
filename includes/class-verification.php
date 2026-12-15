@@ -212,6 +212,13 @@ final class Verification {
 		return self::hash( Config::ids()['location_id'] . '|' . strtolower( trim( $state['email'] ) ) );
 	}
 
+	public static function hash_identity( string $location, string $email ): string {
+		$email = strtolower( trim( $email ) );
+		return '' !== $email && is_email( $email )
+			? self::hash( $location . '|' . $email )
+			: '';
+	}
+
 	public static function verified_email( string $cart ): string {
 		$session = 'oac_student_' . self::hash( $cart );
 		$state = get_transient( $session );

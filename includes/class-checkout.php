@@ -37,11 +37,14 @@ final class Checkout {
 		return true;
 	}
 
-	public static function issue( string $cart, array $items, ?int $total ) {
+	public static function issue( string $cart, array $items, ?int $total, string $email = '' ) {
 		if ( null === $total || empty( $items ) ) {
 			return 'stale';
 		}
-		$identity = Verification::identity_hash( $cart );
+		$email = strtolower( trim( $email ) );
+		$identity = '' !== $email
+			? Verification::hash_identity( Config::ids()['location_id'], $email )
+			: Verification::identity_hash( $cart );
 		if ( '' === $identity ) {
 			return 'verify';
 		}
@@ -82,7 +85,9 @@ final class Checkout {
 		$snapshot = array(
 			'until' => time() + self::TTL, 'cart' => hash( 'sha256', serialize( array( $cart, $items, $live_total ) ) ),
 			'location' => Config::ids()['location_id'], 'store' => Config::ids()['store_id'], 'keys' => $keys,
-			'identity' => $identity, 'email' => Verification::verified_email( $cart ), 'products' => $native,
+			'identity' => $identity,
+			'email' => '' !== $email ? $email : Verification::verified_email( $cart ),
+			'products' => $native,
 		);
 		if ( ! set_transient( $id, $snapshot, self::TTL ) ) {
 			return 'retry';
