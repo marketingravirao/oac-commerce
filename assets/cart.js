@@ -217,6 +217,13 @@
 				body,
 			});
 			const data = await response.json();
+			if (!response.ok && data.csrf) {
+				cart = data;
+				roots.forEach((r) => {
+					draw(r, data.error || 'Checkout could not start.');
+				});
+				return;
+			}
 			if (!response.ok || !data.csrf) {
 				roots.forEach((r) => {
 					const error = part(
