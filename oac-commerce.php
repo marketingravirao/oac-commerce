@@ -21,6 +21,7 @@ foreach ( array( 'config', 'enrolment', 'verification', 'ghl-api', 'mappings', '
 unset( $module );
 add_action( 'rest_api_init', array( Rest::class, 'register' ) );
 
+add_action( 'plugins_loaded', array( Catalogue::class, 'register' ) );
 add_action( 'init', array( Cart::class, 'register' ) );
 
 if ( is_admin() ) {

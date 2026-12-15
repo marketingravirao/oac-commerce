@@ -148,7 +148,7 @@ foreach ( Mappings::all() as $key => $row ) {
 post_form( 'refresh' );
 $html = render_page();
 $data = Catalogue::read();
-verify( false !== strpos( $html, 'INR 123.45' ) && 300 === $ttl, 'manual refresh, display and TTL' );
+verify( false !== strpos( $html, 'INR 123.45' ) && isset( $options[ Catalogue::option() ] ), 'manual sync persisted' );
 verify( array( 999900, 1299900, 1549900, 2099900, 12345 ) === array_column( $data['preview'], 'amount_minor' ), 'five quotes, hasPrices ignored' );
 verify( array( 'example5' ) === array_keys( $data['courses'] ) && 'INR' === $data['courses']['example5']['currency'], 'only enabled mapped courses' );
 verify( in_array( array( '/products/', 100 ), $history, true ) && in_array( array( '/products/' . $master . '/price', 100 ), $history, true ), 'three pages of each type' );
@@ -157,8 +157,8 @@ verify( ! isset( GHL_API::products()[ $master ]->userId ), 'exclude unrelated AP
 $post_status = 'draft';
 verify( empty( Catalogue::read()['courses'] ), 'revalidate WP course on cache hit' );
 $post_status = 'publish';
-$transients['oac_catalogue_v2']['time'] -= 300;
-verify( 'refresh' === Catalogue::read()['error'], 'expired cache' );
+$options[ Catalogue::option() ]['time'] -= 86400;
+verify( isset( Catalogue::read()['time'] ), 'persistent snapshot' );
 foreach ( $seeds as $key => $row ) {
 	$row['enabled'] = '1';
 	if ( ! $row['enum'] ) {
@@ -170,7 +170,7 @@ foreach ( $seeds as $key => $row ) {
 verify( 5 === count( Catalogue::read( true )['courses'] ), 'five enabled fixture mappings' );
 post_form( 'save', 'example5', array_replace( $fifth, array( 'enabled' => '0' ) ) );
 render_page();
-verify( 'refresh' === Catalogue::read()['error'] && ! isset( Catalogue::read( true )['courses']['example5'] ), 'edit disables and invalidates' );
+verify( isset( Catalogue::read()['time'] ) && ! isset( Catalogue::read()['courses']['example5'] ), 'mapping applied locally' );
 post_form( 'save', 'example5', $fifth );
 render_page();
 verify( 5 === count( Catalogue::read( true )['courses'] ), 're-enable course through form' );
@@ -188,7 +188,7 @@ foreach ( array( 'products', 'prices' ) as $kind ) {
 	$base = 'products' === $kind ? $products[ $master ] : $prices[ $master ]['mapped'];
 	$cases = array( 'isActive' => false, 'deleted' => true, 'isDeleted' => true, 'status' => 'inactive', 'locationId' => 'wrong', 'name' => '' );
 	$cases += 'products' === $kind ? array( 'availableInStore' => false, 'productType' => 'PHYSICAL' )
-		: array( 'type' => 'recurring', 'currency' => 'USD', 'product' => 'wrong', 'amount' => 0, 'trackInventory' => true );
+		: array( 'type' => 'recurring', 'currency' => 'USD', 'product' => 'wrong', 'trackInventory' => true );
 	foreach ( $cases as $field => $value ) {
 		$bad = array_replace( $base, array( $field => $value ) );
 		if ( 'products' === $kind ) {
@@ -223,7 +223,7 @@ foreach ( array( 401, 403, 404, 429, 500, 'network', 'malformed', 'repeat', 'emp
 	post_form( 'refresh' );
 	$html = render_page();
 	verify( false === strpos( $html, $credential ) && false === strpos( $html, 'INR ' ) && false !== strpos( $html, 'role="alert"' ), "safe error $failure" );
-	verify( 'refresh' === Catalogue::read()['error'] && false === strpos( serialize( $transients ), $credential ), "no fallback $failure" );
+	verify( $warm === Catalogue::read() && false === strpos( serialize( $options ), $credential ), "preserved snapshot $failure" );
 }
 verify( 'malformed' === GHL_API::products(), 'reflected credential rejected by client' );
 $log = file_get_contents( $log_path );
@@ -239,7 +239,7 @@ render_page();
 verify( isset( Mappings::all()['example5'] ), 'removal requires confirmation' );
 $_POST['confirm_remove'] = '1';
 render_page();
-verify( 4 === count( Mappings::all() ) && 'refresh' === Catalogue::read()['error'], 'remove and invalidate' );
+verify( 4 === count( Mappings::all() ) && isset( Catalogue::read()['time'] ), 'remove retains snapshot' );
 Config::save( array( 'location_id' => 'Other', 'store_id' => 'Other' ) );
 verify( array() === Mappings::all(), 'isolate location and store' );
 echo "PASS: $checks catalogue checks using fixtures only.\n";

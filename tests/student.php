@@ -31,7 +31,7 @@ class Operations {
 	public static function revision() { return 'version'; }
 }
 class Catalogue {
-	public static function refilling() { return false; }
+	public static function syncing() { return false; }
 }
 function wp_salt( $key ) { return 'fixture'; }
 function current_user_can( $cap ) { return false; }

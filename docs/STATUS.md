@@ -222,3 +222,8 @@ Implemented [oac_cart], persistent session isolation, CSRF protection, one item 
 ## Phase 4 | v0.6.0 local student verification
 Cart-bound email codes (10 minutes, five attempts, 60-second resend interval, hourly limits), 15-minute verified sessions and five-minute student/course holds. CRM association and LMS pagination fail closed. Paid active access includes the expiry date in Asia/Kolkata pending owner confirmation. Expired or uncertain access requires review. Mixed carts retain blocked items for explicit removal.
 18 targeted mock checks passed after distinguishing duplicate records from repeated pages in the fixture. Syntax checks passed. Browser, full regression, actual email delivery, GHL response shapes and real concurrent sessions remain unverified. The theme directory was absent, so styles inherit from the site and cart. No handoff, payments, enrolment or deployment.
+
+### Persistent catalogue synchronization — local
+Manual refresh and daily WP-Cron now publish validated, non-autoloaded snapshots. Failures retain the last successful prices. Admin shows last success, attempt and status. Run Refresh Catalogue after upgrade to seed the snapshot. New payment IDs need a sync. Mapping eligibility applies immediately.
+Linked course pages and cart reads use local prices. Cart confirmation, session, verification and reservation deadlines remain independent of sync. Live price and availability checks are deferred to checkout handoff.
+14 mocked sync, recovery and price-change checks passed. No live or staging verification or deployment.

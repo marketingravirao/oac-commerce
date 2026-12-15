@@ -294,8 +294,8 @@ async function main() {
 		await mount('courses');
 		await resolve({ ...data, status: { ...data.status, remaining: 1 } });
 		await wait('INR');
-		await wait('Cache: Expired');
-		check(!(await text()).includes('INR'), 'expired prices removed');
+		await wait('Last successful sync');
+		check((await text()).includes('INR'), 'persistent prices retained');
 		check(!errors.length, 'browser console errors');
 		console.log(
 			'PASS:',

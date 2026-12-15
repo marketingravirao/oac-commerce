@@ -67,7 +67,6 @@ final class Config {
 			return 'saved';
 		}
 		if ( update_option( self::OPTION, $ids, false ) ) {
-			Catalogue::clear();
 			return 'saved';
 		}
 		return 'save_failed';

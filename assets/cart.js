@@ -6,9 +6,7 @@
 		Math.floor(minor / 100).toLocaleString('en-IN') +
 		'.' +
 		String(minor % 100).padStart(2, '0');
-	let cart,
-		busy = false,
-		expiry;
+	let cart, busy = false;
 	function node(tag, text) {
 		const el = document.createElement(tag);
 		if (text !== undefined) el.textContent = text;
@@ -21,59 +19,100 @@
 		el.onclick = () => update(op, key);
 		return el;
 	}
+	function part(tag, cls, text) {
+		const el = node(tag, text);
+		el.className = 'oc-' + cls;
+		return el;
+	}
 	function draw(root, feedback) {
-		const list = node('section'),
-			bag = node('section');
-		const status = node('p', feedback);
+		const list = part('section', 'items'),
+			bag = part('aside', 'summary');
+		const keys = Object.keys(cart.items),
+			covers = JSON.parse(root.dataset.covers || '{}');
+		const status = part('p', 'feedback', feedback);
 		status.setAttribute('role', 'status');
-		list.append(node('h2', 'Available courses'));
-		const keys = Object.keys(cart.items);
-		for (const course of Object.values(cart.courses)) {
-			const row = node('div'),
-				selected = keys.includes(course.key);
-			const add = button(selected ? 'Added' : 'Add to cart', selected ? null : 'add', course.key);
-			add.setAttribute('aria-label', add.textContent + ' · ' + course.name);
-			row.append(node('strong', course.name), node('span', money(course.amount_minor)), add);
+		status.tabIndex = -1;
+		list.append(
+			part('p', 'kicker', 'Course selection'),
+			node('h2', 'Your cart (' + keys.length + ')'),
+		);
+		function line(key, selected) {
+			const course = cart.courses[key],
+				name = course?.name || key;
+			const row = part('article', 'row'),
+				cover = part('span', 'cover', name.slice(0, 1).toUpperCase());
+			if (covers[key]) {
+				const image = node('img');
+				image.alt = '';
+				image.loading = 'lazy';
+				image.onerror = () => image.remove();
+				image.src = covers[key];
+				cover.append(image);
+			}
+			const details = part('div', 'details');
+			details.append(node('h3', name));
+			const state = selected && cart.student?.courses?.[key];
+			const notes = {
+				owned: 'Already enrolled · Remove this course',
+				review: 'Needs review · Contact support',
+				eligible: 'Eligible',
+			};
+			if (!course) details.append(part('p', 'warning', 'Unavailable · Refresh or remove'));
+			else if (state)
+				details.append(part('p', state === 'eligible' ? 'success' : 'warning', notes[state]));
+			if (selected && course && cart.items[key] !== course.amount_minor)
+				details.append(part('small', 'warning', 'Previously ' + money(cart.items[key])));
+			const action = button(selected ? 'Remove' : 'Add to cart', selected ? 'remove' : 'add', key);
+			action.setAttribute('aria-label', selected ? 'Remove ' + name : 'Add to cart · ' + name);
+			action.className = selected ? 'oc-remove' : 'oc-add';
+			row.append(
+				cover,
+				details,
+				part('strong', 'price', course ? money(course.amount_minor) : '—'),
+				action,
+			);
 			list.append(row);
 		}
-		if (!Object.keys(cart.courses).length)
-			list.append(node('p', 'No current course prices available.'), button('Retry', 'read'));
-		bag.append(node('h2', 'Your cart (' + keys.length + ')'));
-		if (!keys.length) bag.append(node('p', 'Add a course to get started.'));
-		for (const key of keys) {
-			const course = cart.courses[key],
-				row = node('div');
-			const remove = button('Remove', 'remove', key);
-			remove.setAttribute('aria-label', 'Remove ' + (course?.name || key));
-			row.append(
-				node('strong', course?.name || key),
-				node('span', course ? money(course.amount_minor) : 'Unavailable'),
-				remove,
-			);
-			if (course && cart.items[key] !== course.amount_minor)
-				row.append(node('small', 'Previously ' + money(cart.items[key])));
-			bag.append(row);
+		if (!keys.length)
+			list.append(part('p', 'empty', 'Your cart is empty. Choose a course below to begin.'));
+		keys.forEach((key) => line(key, true));
+		const available = Object.keys(cart.courses).filter((key) => !keys.includes(key));
+		if (available.length) {
+			list.append(part('h3', 'more', keys.length ? 'Add another course' : 'Available courses'));
+			available.forEach((key) => line(key, false));
+		} else if (!Object.keys(cart.courses).length && !keys.length) {
+			list.append(part('p', 'warning', 'Course prices are unavailable.'), button('Retry', 'read'));
 		}
+		bag.append(part('p', 'kicker', 'Enrolment'), node('h2', 'Order summary'));
+		for (const key of keys) {
+			const item = part('div', 'amount'),
+				course = cart.courses[key];
+			item.append(
+				node('span', course?.name || key),
+				node('span', course ? money(course.amount_minor) : 'Unavailable'),
+			);
+			bag.append(item);
+		}
+		if (!keys.length) bag.append(node('p', 'No courses selected'));
 		if (cart.total_minor === null)
 			bag.append(
-				node('p', 'Total unavailable. Retry or remove unavailable courses.'),
+				part('p', 'warning', 'Total unavailable. Refresh prices or remove unavailable courses.'),
 				button('Refresh', 'read'),
 			);
 		else {
-			bag.append(
-				node(
-					'h3',
-					(cart.changed ? 'Updated total' : 'Total') + ' · INR ' + money(cart.total_minor),
-				),
+			const total = part('div', 'total');
+			total.append(
+				node('strong', cart.changed ? 'Updated total' : 'Total'),
+				node('strong', 'INR ' + money(cart.total_minor)),
 			);
+			bag.append(total);
 			if (cart.changed)
 				bag.append(
-					node('p', 'Prices changed. Review the updated amounts.'),
+					part('p', 'warning', 'Prices have changed. Review the updated amounts.'),
 					button('Accept updated prices', 'accept'),
 				);
+			else if (keys.length) bag.append(studentPanel(cart.student || {}));
 		}
-		if (keys.length && cart.total_minor !== null && !cart.changed)
-			bag.append(studentPanel(cart.student || {}));
 		root.replaceChildren(list, bag, status);
 	}
 	function studentPanel(student) {
@@ -92,6 +131,11 @@
 		};
 		const notice = node('p', messages[student.message] || '');
 		notice.setAttribute('role', 'status');
+		notice.className = ['verified', 'reserved'].includes(student.message)
+			? 'oc-success'
+			: student.message === 'sent'
+			? ''
+			: 'oc-warning';
 		panel.append(notice);
 		function form(type) {
 			const otp = type === 'code',
@@ -120,12 +164,18 @@
 			panel.append(f);
 		}
 		if (!student.verified) {
-			if (student.pending) form('code');
-			form('email');
+			if (student.pending) {
+				form('code');
+				const resend = node('details');
+				resend.append(node('summary', 'Resend code or change email'));
+				form('email');
+				resend.append(panel.lastElementChild);
+				panel.append(resend);
+			} else {
+				panel.append(node('p', 'Use your student email to check existing enrolments.'));
+				form('email');
+			}
 		} else {
-			const labels = { owned: 'Already enrolled', review: 'Needs review', eligible: 'Eligible' };
-			for (const [key, state] of Object.entries(student.courses || {}))
-				panel.append(node('p', cart.courses[key].name + ' · ' + labels[state]));
 			if (student.message !== 'reserved') {
 				if (student.courses && Object.values(student.courses).every((v) => v === 'eligible'))
 					panel.append(button('Reserve courses', 'reserve'));
@@ -146,10 +196,20 @@
 	async function update(op, key = '', fields = {}) {
 		if (busy) return;
 		busy = true;
-		clearTimeout(expiry);
 		const active = document.activeElement;
 		const focusRoot = Array.from(roots).find((r) => r.contains(active));
-		roots.forEach((r) => r.setAttribute('aria-busy', 'true'));
+		roots.forEach((r) => {
+			r.setAttribute('aria-busy', 'true');
+			const live = r.querySelector('.oc-feedback');
+			if (live)
+				live.textContent =
+					{
+						send: 'Sending code…',
+						verify: 'Verifying code…',
+						check: 'Checking enrolments…',
+						reserve: 'Reserving courses…',
+					}[op] || 'Updating cart…';
+		});
 		try {
 			const headers = { 'X-OAC-Cart': '1' };
 			const body = new URLSearchParams({ action: 'oac_cart', op, key, ...fields });
@@ -166,20 +226,22 @@
 				body,
 			});
 			const data = await response.json();
-			if (!response.ok || !data.csrf) throw new Error();
+			if (!response.ok || !data.csrf) {
+				roots.forEach((r) => {
+					const error = part(
+						'p',
+						'warning',
+						data.error || 'Cart unavailable. Reload to review current prices.',
+					);
+					error.setAttribute('role', 'alert');
+					r.replaceChildren(error, button('Reload cart', 'read'));
+				});
+				return;
+			}
 			cart = data;
-			roots.forEach((r) => draw(r, op === 'read' ? '' : 'Cart updated.'));
-			if (data.remaining > 0)
-				expiry = setTimeout(
-					() =>
-						roots.forEach((r) =>
-							r.replaceChildren(
-								node('p', 'Prices need refreshing.'),
-								button('Refresh cart', 'read'),
-							),
-						),
-					data.remaining * 1000,
-				);
+			roots.forEach((r) =>
+				draw(r, ['add', 'remove', 'accept'].includes(op) ? 'Cart updated.' : ''),
+			);
 		} catch {
 			roots.forEach((r) =>
 				r.replaceChildren(
@@ -192,7 +254,11 @@
 			roots.forEach((r) => r.removeAttribute('aria-busy'));
 			if (focusRoot) {
 				focusRoot.tabIndex = -1;
-				focusRoot.focus({ preventScroll: true });
+				(
+					focusRoot.querySelector(
+						op === 'send' || op === 'verify' ? 'input[autocomplete=one-time-code]' : '.oc-feedback',
+					) || focusRoot
+				).focus({ preventScroll: true });
 			}
 		}
 	}

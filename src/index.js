@@ -118,7 +118,12 @@ function Summary({ data, diagnostics }) {
 				<Card title="Catalogue" icon={Database}>
 					<Badge good={s.cache === 'Current'}>{s.cache}</Badge>
 					<Facts
-						items={{ 'Last refresh': date(s.lastRefresh), 'Store configured': yes(s.store) }}
+						items={{
+							'Last successful sync': date(s.lastRefresh),
+							'Last attempt': date(s.refresh?.at),
+							'Sync status': s.syncStatus || 'Not attempted',
+							'Store configured': yes(s.store),
+						}}
 					/>
 				</Card>
 				{diagnostics ? (
@@ -261,21 +266,6 @@ export function App({ page }) {
 			sequence.current++;
 		};
 	}, [page]);
-	useEffect(() => {
-		if (!data?.status.remaining) return;
-		const expire = () =>
-			setData(
-				(old) =>
-					old && {
-						...old,
-						eligible: null,
-						status: { ...old.status, cache: 'Expired', remaining: 0 },
-						rows: old.rows?.map((r) => ({ ...r, eligible: false, quote: null })),
-					},
-			);
-		const timer = setTimeout(expire, data.status.remaining * 1000);
-		return () => clearTimeout(timer);
-	}, [data]);
 	async function run(path, method, body, success) {
 		if (lock.current) return false;
 		lock.current = true;

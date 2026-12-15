@@ -4,11 +4,51 @@ namespace OAC\Commerce;
 defined( 'ABSPATH' ) || exit;
 
 final class Catalogue {
-	private const CACHE = 'oac_catalogue_v2';
-	public const TTL = 300;
+	private const EVENT = 'oac_daily_catalogue_sync';
 
-	public static function clear(): void {
-		delete_transient( self::CACHE );
+	public static function option(): string {
+		return 'oac_snapshot_' . hash( 'sha256', serialize( Config::ids() ) );
+	}
+
+	public static function register(): void {
+		add_action( self::EVENT, array( self::class, 'daily' ) );
+		add_filter( 'acf/format_value/name=course_price', array( self::class, 'course_price' ), 20, 2 );
+		register_deactivation_hook( PLUGIN_FILE, array( self::class, 'unschedule' ) );
+		if ( Config::staging() && ! wp_next_scheduled( self::EVENT ) ) {
+			wp_schedule_event( time() + 60, 'daily', self::EVENT );
+		}
+	}
+
+	public static function unschedule(): void {
+		wp_clear_scheduled_hook( self::EVENT );
+	}
+
+	public static function daily(): void {
+		if ( ! wp_doing_cron() || ! Config::staging() ) {
+			return;
+		}
+		Operations::locked( Operations::revision(), static function () {
+			self::$syncing = true;
+			try {
+				$result = self::snapshot( true );
+				Operations::record( 'refresh', $result['error'] ?? 'refreshed' );
+			} finally {
+				self::$syncing = false;
+			}
+		} );
+	}
+
+	public static function course_price( $value, $post ) {
+		if ( is_admin() || ! Config::staging() || ! is_numeric( $post ) ) {
+			return $value;
+		}
+		foreach ( Mappings::all() as $key => $row ) {
+			if ( '' !== $row['post'] && (string) $post === $row['post'] ) {
+				$amount = self::storefront()[ $key ]['amount_minor'] ?? null;
+				return null === $amount ? '' : sprintf( 'INR %d.%02d', intdiv( $amount, 100 ), $amount % 100 );
+			}
+		}
+		return $value;
 	}
 
 	// INR values in GHL are major units. Reject fractions of a paise and overflow.
@@ -70,36 +110,17 @@ final class Catalogue {
 		return self::snapshot( $refresh );
 	}
 
-	private static $refilling = false;
+	private static $syncing = false;
 
-	public static function refilling(): bool {
-		return self::$refilling;
+	public static function syncing(): bool {
+		return self::$syncing;
 	}
 
-	// Only enabled public fields leave this method. Visitors cannot force a refresh.
-	public static function storefront( &$remaining ): array {
-		$remaining = 0;
+	public static function storefront(): array {
 		if ( ! Config::staging() ) {
 			return array();
 		}
 		$data = self::snapshot( false );
-		if ( 'refresh' === ( $data['error'] ?? null ) && array_filter( array_column( Mappings::all(), 'enabled' ) ) ) {
-			$data = Operations::locked( Operations::revision(), static function () {
-				if ( get_transient( 'oac_refill_wait' ) ) {
-					return array();
-				}
-				set_transient( 'oac_refill_wait', 1, 60 );
-				self::$refilling = true;
-				try {
-					$fresh = self::snapshot( true );
-					Operations::record( 'refresh', $fresh['error'] ?? 'refreshed' );
-					return $fresh;
-				} finally {
-					self::$refilling = false;
-				}
-			} );
-		}
-		$remaining = max( 0, ( $data['time'] ?? 0 ) + self::TTL - time() );
 		$public = array();
 		foreach ( $data['courses'] ?? array() as $key => $course ) {
 			$public[ $key ] = array_intersect_key( $course, array_flip( array( 'key', 'name', 'amount_minor', 'currency' ) ) );
@@ -110,22 +131,28 @@ final class Catalogue {
 	private static function snapshot( bool $refresh ): array {
 		$ids = Config::ids();
 		$rows = Mappings::all();
-		$hash = hash( 'sha256', serialize( array( $ids, $rows ) ) );
+		$option = self::option();
 		if ( ! $ids['location_id'] || ! $ids['store_id'] ) {
 			return array( 'error' => 'configuration' );
 		}
+		$cache = get_option( $option, null );
 		if ( $refresh ) {
-			self::clear();
 			$products = GHL_API::products();
 			if ( is_string( $products ) ) {
 				return array( 'error' => $products );
 			}
-			$cache = array( 'hash' => $hash, 'time' => time(), 'quotes' => array() );
+			$next = array( 'quotes' => array() );
 			foreach ( $rows as $key => $row ) {
-				if ( ! self::valid_row( $row, $key ) ) {
-					continue;
+				// Snapshot payment identities independently of current display and eligibility rules.
+				if ( ! preg_match( '/^[0-9a-f]{24}$/D', $row['product'] ?? '' )
+					|| ! preg_match( '/^[0-9a-f]{24}$/D', $row['price'] ?? '' ) ) {
+					return array( 'error' => 'invalid' );
 				}
 				$product = $products[ $row['product'] ] ?? null;
+				if ( $product && ( ! isset( $product->name, $product->productType, $product->locationId )
+					|| ! is_bool( $product->availableInStore ?? null ) ) ) {
+					return array( 'error' => 'malformed' );
+				}
 				if ( ! self::available( $product, $ids['location_id'] )
 					|| ( $product->locationId ?? null ) !== $ids['location_id']
 					|| true !== ( $product->availableInStore ?? null )
@@ -137,22 +164,38 @@ final class Catalogue {
 				if ( is_string( $prices ) ) {
 					return array( 'error' => $prices );
 				}
-				$quote = self::quote( $prices[ $row['price'] ] ?? null, $row['product'], $ids['location_id'] );
+				$price = $prices[ $row['price'] ] ?? null;
+				if ( $price && ( ! isset( $price->name, $price->type, $price->currency, $price->amount )
+					|| ( 'INR' === $price->currency && 'one_time' === $price->type && null === self::minor( $price->amount ) ) ) ) {
+					return array( 'error' => 'malformed' );
+				}
+				$quote = self::quote( $price, $row['product'], $ids['location_id'] );
 				if ( $quote ) {
-					$cache['quotes'][ $key ] = $quote;
+					$next['quotes'][ $row['product'] ][ $row['price'] ] = $quote;
 				}
 			}
-			set_transient( self::CACHE, $cache, self::TTL );
-		} else {
-			$cache = get_transient( self::CACHE );
+			$next['time'] = time();
+			// Publish one complete option only after every required page succeeded.
+			if ( $cache !== $next && ! update_option( $option, $next, false ) ) {
+				return array( 'error' => 'write_failed' );
+			}
+			$cache = $next;
+		} elseif ( null === $cache ) {
+			// A still-live v2 transient may bridge the first scheduled synchronization.
+			$old = get_transient( 'oac_catalogue_v2' );
+			if ( ( $old['hash'] ?? '' ) === Operations::revision() && ( $old['time'] ?? 0 ) > time() - 300 ) {
+				$cache = array( 'time' => $old['time'], 'quotes' => array() );
+				foreach ( $rows as $key => $row ) {
+					$cache['quotes'][ $row['product'] ][ $row['price'] ] = $old['quotes'][ $key ] ?? null;
+				}
+			}
 		}
-		if ( ! is_array( $cache ) || ! is_int( $cache['time'] ?? null ) || $cache['time'] > time() || ( $cache['hash'] ?? '' ) !== $hash
-			|| ( $cache['time'] ?? 0 ) <= time() - self::TTL || ! is_array( $cache['quotes'] ?? null ) ) {
+		if ( ! is_array( $cache ) || ! is_int( $cache['time'] ?? null ) || $cache['time'] > time() || ! is_array( $cache['quotes'] ?? null ) ) {
 			return array( 'error' => 'refresh' );
 		}
 		$result = array( 'time' => $cache['time'], 'courses' => array(), 'preview' => array() );
 		foreach ( $rows as $key => $row ) {
-			$quote = $cache['quotes'][ $key ] ?? null;
+			$quote = $cache['quotes'][ $row['product'] ][ $row['price'] ] ?? null;
 			if ( ! self::valid_row( $row, $key ) || ! is_int( $quote['amount_minor'] ?? null )
 				|| $quote['amount_minor'] <= 0 || 'INR' !== ( $quote['currency'] ?? null ) ) {
 				continue;

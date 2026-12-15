@@ -9,7 +9,7 @@ final class Catalogue_Admin {
 		'invalid'      => 'Check the key, name, payment IDs, LMS UUIDs and optional published course. Enabling requires a confirmed CRM value.',
 		'duplicate'    => 'A course key, payment ID, CRM value or linked post is already in use.',
 		'write_failed' => 'WordPress could not save these mappings.',
-		'saved'        => 'Mappings saved. Refresh to verify current availability.',
+		'saved'        => 'Mappings saved. Sync to load newly linked prices.',
 		'blocked'      => 'Course administration is restricted to the HTTPS staging site.',
 		'refresh'      => 'No current snapshot. Refresh to retrieve prices.',
 		'credential'   => 'Check the server credential.',
@@ -108,9 +108,9 @@ final class Catalogue_Admin {
 				<button class="button button-primary" name="oac_catalogue" value="refresh">Refresh catalogue</button>
 			</form>
 			<?php if ( isset( $data['error'] ) ) : ?>
-				<p role="alert"><?php echo esc_html( self::MESSAGES[ $data['error'] ] ?? 'Refresh failed. No prices are available. Check connection and API response.' ); ?></p>
+				<p role="alert"><?php echo esc_html( self::MESSAGES[ $data['error'] ] ?? 'Sync failed. Any previous successful snapshot has been retained.' ); ?></p>
 			<?php else : ?>
-				<p>Last refresh <?php echo esc_html( gmdate( 'Y-m-d H:i:s', $data['time'] ) ); ?> UTC. Prices expire after five minutes.</p>
+				<p>Last refresh <?php echo esc_html( gmdate( 'Y-m-d H:i:s', $data['time'] ) ); ?> UTC. Prices synchronize daily.</p>
 			<?php endif; ?>
 			<table class="widefat striped">
 				<thead><tr><th>Course</th><th>Availability</th><th>GHL price preview</th><th>Mapping</th></tr></thead>

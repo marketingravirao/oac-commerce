@@ -126,7 +126,7 @@ verify( 'refreshed' === send_request( 'POST /catalogue/refresh', revision_body()
 $listing = send_request( 'GET /catalogue' );
 verify( 'Current' === $listing['status']['cache'] && 5 === count( $listing['rows'] ) && 'Course A (#42)' === $listing['rows'][4]['postTitle'], 'cached listing' );
 $create['mapping']['enabled'] = false;
-verify( 'saved' === send_request( 'PUT /mappings', $create, 'example5' )['result'] && 'refresh' === Catalogue::read()['error'], 'update invalidates' );
+verify( 'saved' === send_request( 'PUT /mappings', $create, 'example5' )['result'] && ! isset( Catalogue::read()['courses']['example5'] ), 'update applies locally' );
 verify( status_is( send_request( 'DELETE /mappings', revision_body(), 'example5' ), 400 ), 'confirm delete' );
 verify( 'saved' === send_request( 'DELETE /mappings', revision_body() + array( 'confirmed' => true ), 'example5' )['result'], 'delete' );
 $failure = 429;

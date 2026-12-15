@@ -96,7 +96,6 @@ final class Mappings {
 		if ( get_option( self::option() ) !== $rows && ! update_option( self::option(), $rows, false ) ) {
 			return 'write_failed';
 		}
-		Catalogue::clear();
 		return 'saved';
 	}
 }

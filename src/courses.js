@@ -119,7 +119,7 @@ function Editor({ editor, close, run, request, busy, alert }) {
 			create ? 'mappings' : 'mappings/' + row.mapping.key,
 			remove ? 'DELETE' : create ? 'POST' : 'PUT',
 			remove ? { confirmed } : { confirmed, mapping: form },
-			remove ? 'Mapping removed.' : 'Mapping saved. Refresh to check eligibility.',
+			remove ? 'Mapping removed.' : 'Mapping saved. Sync to load newly linked prices.',
 		);
 		if (ok) close();
 	}
@@ -331,6 +331,18 @@ export default function Courses({ data, busy, run, request, alert }) {
 					</Button>
 				</div>
 			</div>
+			<p role="status">
+				Last successful sync:{' '}
+				{data.status.lastRefresh ? new Date(data.status.lastRefresh * 1000).toLocaleString() : '—'}{' '}
+				· Last attempt:{' '}
+				{data.status.refresh?.at ? new Date(data.status.refresh.at * 1000).toLocaleString() : '—'} ·
+				Sync status: {data.status.syncStatus || 'Not attempted'}
+			</p>
+			{data.status.refresh?.error && (
+				<Notice status="warning" isDismissible={false}>
+					{data.status.refresh.error} Any previous snapshot has been retained.
+				</Notice>
+			)}
 			{data.status.cache !== 'Current' && (
 				<Notice status="warning" isDismissible={false}>
 					{ready

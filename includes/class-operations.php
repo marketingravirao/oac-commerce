@@ -76,8 +76,9 @@ final class Operations {
 		$history = get_option( self::key(), array() );
 		$ids = Config::ids();
 		$time = $data['time'] ?? null;
-		$last = $history['refresh']['lastSuccess'] ?? $time;
-		$state = $time ? 'Current' : ( $last && $last + Catalogue::TTL <= time() ? 'Expired' : 'Unavailable' );
+		$last = $time ?? $history['refresh']['lastSuccess'] ?? null;
+		$state = $time ? 'Current' : 'Unavailable';
+		$sync = isset( $history['refresh'] ) ? ( $history['refresh']['success'] ? 'Successful' : 'Failed' ) : 'Not attempted';
 		return array(
 			'version' => VERSION,
 			'wordpress' => $wp_version,
@@ -90,7 +91,8 @@ final class Operations {
 			'refresh' => $history['refresh'] ?? null,
 			'lastRefresh' => $last,
 			'cache' => $state,
-			'remaining' => $time ? max( 0, $time + Catalogue::TTL - time() ) : 0,
+			'remaining' => 0,
+			'syncStatus' => $sync,
 		);
 	}
 }

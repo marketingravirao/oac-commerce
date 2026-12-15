@@ -21,7 +21,19 @@ final class Cart {
 		$url = plugin_dir_url( PLUGIN_FILE ) . 'assets/cart.';
 		wp_enqueue_style( 'oac-cart', $url . 'css', array(), VERSION );
 		wp_enqueue_script( 'oac-cart', $url . 'js', array(), VERSION, true );
-		return '<section class="oac-cart" data-url="' . esc_url( admin_url( 'admin-ajax.php' ) ) . '"><p role="status">Loading courses…</p></section>';
+		$covers = array();
+		foreach ( Mappings::all() as $key => $row ) {
+			$post = (int) ( $row['post'] ?? 0 );
+			if ( empty( $row['enabled'] ) || ! $post || 'course' !== get_post_type( $post )
+				|| 'publish' !== get_post_status( $post ) || post_password_required( $post ) ) {
+				continue;
+			}
+			$url = function_exists( 'oac_course_cover_url' ) ? oac_course_cover_url( $post ) : get_the_post_thumbnail_url( $post, 'medium' );
+			if ( $url ) {
+				$covers[ $key ] = esc_url_raw( html_entity_decode( $url, ENT_QUOTES, 'UTF-8' ), array( 'https' ) );
+			}
+		}
+		return '<section class="oac-cart" data-covers="' . esc_attr( wp_json_encode( $covers ) ) . '" data-url="' . esc_url( admin_url( 'admin-ajax.php' ) ) . '"><p role="status">Loading courses…</p></section>';
 	}
 
 	public static function endpoint(): void {
@@ -73,8 +85,8 @@ final class Cart {
 			return $deny;
 		}
 
-		$courses = Catalogue::storefront( $remaining );
-		$deadline = time() + $remaining;
+		$courses = Catalogue::storefront();
+		$deadline = $expires;
 		$id = 'oac_cart_' . hash( 'sha256', $scope );
 		global $wpdb;
 		$lock = substr( $id, 0, 64 );
@@ -121,7 +133,7 @@ final class Cart {
 			}
 			return array(
 				'student' => Verification::handle( $id, $input, $items, ! empty( $items ) && ! $changed && null !== $total, $deadline ),
-				'remaining' => max( 1, $deadline - time() ), 'csrf' => $csrf, 'revision' => self::revision( $items, $courses ),
+				'remaining' => 0, 'csrf' => $csrf, 'revision' => self::revision( $items, $courses ),
 				'courses' => $courses, 'items' => $items, 'currency' => 'INR',
 				'changed' => $changed, 'total_minor' => $total,
 			);
