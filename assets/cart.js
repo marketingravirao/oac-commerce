@@ -238,7 +238,14 @@
 			}
 			cart = data;
 			if (cart.student && cart.student.checkout) {
-				window.location.href = cart.student.checkout;
+				const destination = cart.student.checkout;
+				if (typeof destination === 'string' && /^https:\/\/(?:app|store)\.onlineastrologyclasses\.com\//.test(destination)) {
+					window.location.assign(destination);
+				} else {
+					roots.forEach((r) => {
+						draw(r, 'Checkout URL is unavailable. Reload and try again.');
+					});
+				}
 				return;
 			}
 			if (op === 'read') {
