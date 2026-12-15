@@ -102,7 +102,7 @@ check( empty( student( 'cart1', 'verify', $otp )['verified'] ) && ! $calls, 'exp
 $store = $saved;
 $out = student( 'cart1', 'verify', $otp );
 check( array( 'a' => 'owned', 'b' => 'eligible' ) === $out['courses'] && 8 === $calls, 'mixed courses and both pagination methods' );
-check( false === strpos( json_encode( $out ), $email ) && false === strpos( json_encode( $out ), 'contact' ), 'private response' );
+check( $email === $out['email'] && false === strpos( json_encode( $out ), 'contact' ), 'verified email and private response' );
 foreach ( array( 'down', 'two', 'bad', 'conflict', 'missing', 'expired', 'unpaid', 'mismatch' ) as $mode ) {
 	check( 'review' === GHL_API::eligibility( $email, array( 'a' ) )['a'], $mode );
 }

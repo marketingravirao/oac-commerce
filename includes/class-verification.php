@@ -124,7 +124,11 @@ final class Verification {
 		if ( ! $state || $state['until'] <= time() || empty( $state['verified'] ) ) {
 			return array( 'pending' => isset( $state['digest'] ) && $state['attempts'] < 5, 'message' => $message );
 		}
-		$out = array( 'verified' => true, 'message' => $message );
+		$out = array(
+			'verified' => true,
+			'email' => strtolower( trim( $state['email'] ) ),
+			'message' => $message,
+		);
 		if ( $ready && in_array( $op, array( 'verify', 'verified', 'read', 'add', 'remove', 'accept', 'check', 'reserve', 'checkout' ), true ) ) {
 			$keys = array_keys( $items );
 			$revision = Operations::revision();

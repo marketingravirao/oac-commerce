@@ -52,8 +52,8 @@
 			details.append(node('h3', name));
 			const state = selected && cart.student?.courses?.[key];
 			const notes = {
-				owned: 'Already enrolled · Remove this course',
-				review: 'Needs review · Contact support',
+				owned: 'Already enrolled · Excluded from checkout',
+				review: 'Could not confirm enrolment · Excluded; remove or contact support',
 			};
 			if (!course) details.append(part('p', 'warning', 'Unavailable · Refresh or remove'));
 			else if (cart.student?.verified && notes[state])
@@ -96,6 +96,8 @@
 					node('span', course?.name || key),
 					node('span', state === 'owned'
 						? 'Already owned'
+						: state === 'review'
+						? 'Review required · Excluded'
 						: course ? money(course.amount_minor) : 'Unavailable'),
 				);
 				bag.append(item);
@@ -113,7 +115,7 @@
 			const total = part('div', 'total');
 			const payable = cart.student?.verified ? (cart.payable_total_minor || 0) : null;
 			total.append(
-				node('strong', cart.changed ? 'Updated total' : 'Total'),
+				node('strong', cart.changed ? 'Updated payable total' : cart.student?.verified ? 'Payable total' : 'Total'),
 				node('strong', null === payable ? 'Verify to continue' : 'INR ' + money(payable)),
 			);
 			bag.append(total);
@@ -193,11 +195,11 @@
 				: [];
 			if (owned.length)
 				panel.append(part('p', 'warning', 'Already enrolled: ' + owned.map(([key]) => cart.courses[key]?.name || key).join(', ') + '. These courses are excluded from your total.'));
-			if (student.courses)
-				Object.entries(student.courses).forEach(([key, state]) => {
-					if (state === 'review')
-						panel.append(part('p', 'warning', (cart.courses[key]?.name || key) + ' needs a manual review.'));
-				});
+			const reviewed = student.courses
+				? Object.entries(student.courses).filter(([, state]) => state === 'review')
+				: [];
+			if (reviewed.length)
+				panel.append(part('p', 'warning', reviewed.map(([key]) => cart.courses[key]?.name || key).join(', ') + ' could not be confirmed and was excluded from the payable total. Remove it or contact support before checkout.'));
 			const blocked = student.courses && Object.values(student.courses).some((state) => state === 'review');
 			const payable = cart.payable_total_minor || 0;
 			const change = button('Change email', 'change_email');
