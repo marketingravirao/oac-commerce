@@ -1,20 +1,28 @@
+.site-width.content-page > article:has(.oac-cart[data-url]) {
+	max-width: none;
+}
 .oac-cart {
 	--ink: var(--color-night, #111833);
 	--gold: var(--color-brass-dark, #7a5a26);
 	--rule: 1px solid rgb(122 90 38 / 24%);
 	--space: clamp(1.25rem, 2.6vw, 2.25rem);
 	position: relative;
-	display: grid;
-	grid-template-columns: minmax(0, 1.65fr) minmax(20rem, 1fr);
-	gap: var(--space);
-	align-items: start;
+	container: cart / inline-size;
+	width: 100%;
 	max-width: var(--container-width, 80rem);
 	margin-inline: auto;
-	padding-block: clamp(2rem, 5vw, 4rem);
+	padding-block: 2rem;
 	color: var(--ink);
 	font: 400 1rem/1.55 var(--font-body, 'DM Sans', sans-serif);
 }
-.oac-cart * {
+.oac-cart .oc-layout {
+	display: grid;
+	grid-template-columns: minmax(0, 65fr) minmax(0, 35fr);
+	gap: var(--space);
+	align-items: start;
+}
+.oac-cart, .oac-cart * {
+	min-width: 0;
 	box-sizing: border-box;
 }
 .oac-cart :is(p, h2, h3, article, form) {
@@ -29,25 +37,20 @@
 .oac-cart h3 {
 	font-size: clamp(1.45rem, 2vw, 1.9rem);
 }
-.oac-cart .oc-kicker {
-	font-size: 0.73rem;
-	letter-spacing: 0.16em;
-	text-transform: uppercase;
-	color: var(--gold);
-	font-weight: 700;
-	margin-bottom: 0.5rem;
+.oac-cart .oc-details h3 {
+	font: 600 1.05rem/1.4 var(--font-body, sans-serif);
 }
-.oac-cart .oc-items h2 {
-	margin-bottom: 1.5rem;
+.oac-cart .oc-items {
+	border-bottom: var(--rule);
 }
 .oac-cart .oc-row {
 	display: grid;
-	grid-template-columns: clamp(5rem, 8vw, 7rem) minmax(0, 1fr) auto;
-	grid-template-areas: 'cover details price' 'cover details action';
+	grid-template-columns: 4.5rem minmax(0, 1fr) auto auto;
+	grid-template-areas: 'cover details price action';
 	align-items: center;
 	gap: 0.45rem 1.15rem;
 	border-top: var(--rule);
-	padding-block: 1.25rem;
+	padding-block: 1rem;
 }
 .oac-cart .oc-cover {
 	grid-area: cover;
@@ -77,9 +80,38 @@
 	justify-self: end;
 	font-size: 1.05rem;
 }
+.oac-cart .oc-extras {
+	margin-top: 2rem;
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+	gap: 1rem;
+}
 .oac-cart .oc-more {
-	margin: 2rem 0 1rem;
+	grid-column: 1/-1;
+	font-size: 2rem;
 	color: var(--gold);
+}
+.oac-cart .oc-extras .oc-row {
+	grid-template-columns: 3.5rem minmax(0, 1fr);
+	grid-template-areas: 'cover details' 'cover price' 'action action';
+	padding: 1rem;
+	gap: 0.4rem 0.85rem;
+	border: var(--rule);
+	border-radius: 0.85rem;
+	max-width: 28rem;
+	background: #fffdf8;
+}
+.oac-cart .oc-extras .oc-price {
+	justify-self: start;
+}
+.oac-cart .oc-extras .oc-add {
+	width: 100%;
+	background: transparent;
+	color: var(--ink);
+	margin-top: 0.4rem;
+}
+.oac-cart .oc-extras .oc-add:hover {
+	background: var(--color-paper-warm, #f2ede4);
 }
 .oac-cart .oc-empty {
 	padding: 1.5rem;
@@ -93,7 +125,7 @@
 	background: var(--color-paper-warm, #f2ede4);
 	border: var(--rule);
 	border-radius: 1.2rem;
-	padding: var(--space);
+	padding: clamp(1rem, 2cqw, 1.75rem);
 	box-shadow: 0 1rem 3rem rgb(17 24 51 / 7%);
 	display: grid;
 	gap: 1rem;
@@ -101,7 +133,16 @@
 	overflow-wrap: anywhere;
 }
 .oac-cart .oc-summary h2 {
-	font-size: 2.25rem;
+	font-size: 2rem;
+}
+.oac-cart .oc-summary button {
+	width: 100%;
+	min-height: 3.1rem;
+	white-space: normal;
+}
+.oac-cart .oac-student h3 {
+	font: 700 1rem/1.4 var(--font-body, sans-serif);
+	color: var(--gold);
 }
 .oac-cart :is(.oc-total, .oc-amount) {
 	display: flex;
@@ -113,6 +154,7 @@
 	font-size: 0.92rem;
 }
 .oac-cart .oc-amount span:last-child {
+	flex-shrink: 0;
 	white-space: nowrap;
 }
 .oac-cart .oc-total {
@@ -227,25 +269,27 @@
 	text-align: center;
 	border-radius: 1rem;
 }
-@media (max-width: 960px) {
-	.oac-cart {
+@container cart (max-width: 56rem) {
+	.oac-cart .oc-layout {
 		grid-template-columns: minmax(0, 1fr);
 	}
 	.oac-cart .oc-summary {
 		position: static;
 	}
 }
-@media (max-width: 540px) {
-	.oac-cart .oc-row {
-		grid-template-columns: 4.5rem minmax(0, 1fr);
-		grid-template-areas: 'cover details' 'cover price' 'action action';
-		gap: 0.5rem 0.85rem;
+@media (max-height: 720px) {
+	.oac-cart .oc-summary {
+		position: static;
+	}
+}
+@container cart (max-width: 35rem) {
+	.oac-cart .oc-items .oc-row {
+		grid-template-columns: 3.5rem minmax(0, 1fr) auto;
+		grid-template-areas: 'cover details details' 'cover price action';
+		gap: 0.2rem 0.65rem;
 	}
 	.oac-cart .oc-price {
 		justify-self: start;
-	}
-	.oac-cart .oc-row button {
-		width: 100%;
 	}
 	.oac-cart .oc-row .oc-remove {
 		width: auto;

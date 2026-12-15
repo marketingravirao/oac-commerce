@@ -25,21 +25,20 @@
 		return el;
 	}
 	function draw(root, feedback) {
-		const list = part('section', 'items'),
+		const layout = part('div', 'layout'),
+			list = part('section', 'items'),
+			extras = part('section', 'extras'),
 			bag = part('aside', 'summary');
 		const keys = Object.keys(cart.items),
 			covers = JSON.parse(root.dataset.covers || '{}');
 		const status = part('p', 'feedback', feedback);
 		status.setAttribute('role', 'status');
 		status.tabIndex = -1;
-		list.append(
-			part('p', 'kicker', 'Course selection'),
-			node('h2', 'Your cart (' + keys.length + ')'),
-		);
+		list.setAttribute('aria-label', 'Selected courses');
 		function line(key, selected) {
 			const course = cart.courses[key],
 				name = course?.name || key;
-			const row = part('article', 'row'),
+			const row = part('div', 'row'),
 				cover = part('span', 'cover', name.slice(0, 1).toUpperCase());
 			if (covers[key]) {
 				const image = node('img');
@@ -55,11 +54,10 @@
 			const notes = {
 				owned: 'Already enrolled · Remove this course',
 				review: 'Needs review · Contact support',
-				eligible: 'Eligible',
 			};
 			if (!course) details.append(part('p', 'warning', 'Unavailable · Refresh or remove'));
-			else if (state)
-				details.append(part('p', state === 'eligible' ? 'success' : 'warning', notes[state]));
+			else if (cart.student?.verified && notes[state])
+				details.append(part('p', 'warning', notes[state]));
 			if (selected && course && cart.items[key] !== course.amount_minor)
 				details.append(part('small', 'warning', 'Previously ' + money(cart.items[key])));
 			const action = button(selected ? 'Remove' : 'Add to cart', selected ? 'remove' : 'add', key);
@@ -71,19 +69,19 @@
 				part('strong', 'price', course ? money(course.amount_minor) : '—'),
 				action,
 			);
-			list.append(row);
+			(selected ? list : extras).append(row);
 		}
 		if (!keys.length)
 			list.append(part('p', 'empty', 'Your cart is empty. Choose a course below to begin.'));
 		keys.forEach((key) => line(key, true));
 		const available = Object.keys(cart.courses).filter((key) => !keys.includes(key));
 		if (available.length) {
-			list.append(part('h3', 'more', keys.length ? 'Add another course' : 'Available courses'));
+			extras.append(part('h2', 'more', keys.length ? 'Add another course' : 'Available courses'));
 			available.forEach((key) => line(key, false));
 		} else if (!Object.keys(cart.courses).length && !keys.length) {
 			list.append(part('p', 'warning', 'Course prices are unavailable.'), button('Retry', 'read'));
 		}
-		bag.append(part('p', 'kicker', 'Enrolment'), node('h2', 'Order summary'));
+		bag.append(node('h2', 'Order summary'));
 		for (const key of keys) {
 			const item = part('div', 'amount'),
 				course = cart.courses[key];
@@ -113,12 +111,14 @@
 				);
 			else if (keys.length) bag.append(studentPanel(cart.student || {}));
 		}
-		root.replaceChildren(list, bag, status);
+		layout.append(list, bag);
+		root.replaceChildren(layout, status);
+		if (available.length) root.append(extras);
 	}
 	function studentPanel(student) {
 		const panel = node('section');
 		panel.className = 'oac-student';
-		panel.append(node('h3', student.verified ? 'Email verified' : 'Verify your student email'));
+		panel.append(node('h3', student.verified ? 'Email verified' : 'Next step · Student verification'));
 		const messages = {
 			sent: 'Check your email for a six-digit code. It expires in 10 minutes.',
 			wait: 'Please wait before requesting another code.',
@@ -152,7 +152,7 @@
 			}
 			const submit = node(
 				'button',
-				otp ? 'Verify code' : student.pending ? 'Send another code' : 'Send code',
+				otp ? 'Verify code' : student.pending ? 'Send another code' : 'Send verification code',
 			);
 			submit.type = 'submit';
 			label.append(input);
