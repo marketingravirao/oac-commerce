@@ -176,6 +176,9 @@
 				form('email');
 			}
 		} else {
+			if (student.message === 'reserved') {
+				panel.append(button('Proceed to GHL checkout', 'checkout'));
+			}
 			if (student.message !== 'reserved') {
 				if (student.courses && Object.values(student.courses).every((v) => v === 'eligible'))
 					panel.append(button('Reserve courses', 'reserve'));
@@ -208,6 +211,7 @@
 						verify: 'Verifying code…',
 						check: 'Checking enrolments…',
 						reserve: 'Reserving courses…',
+						checkout: 'Validating GHL checkout…',
 					}[op] || 'Updating cart…';
 		});
 		try {
@@ -239,6 +243,10 @@
 				return;
 			}
 			cart = data;
+			if (cart.student && cart.student.checkout) {
+				window.location.assign(cart.student.checkout);
+				return;
+			}
 			roots.forEach((r) =>
 				draw(r, ['add', 'remove', 'accept'].includes(op) ? 'Cart updated.' : ''),
 			);

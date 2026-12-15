@@ -6,6 +6,7 @@ wp-config.php
 *.key
 *.local.php
 *.zip
+*.md
 
 /.tools/
 /node_modules/

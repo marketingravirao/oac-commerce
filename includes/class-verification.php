@@ -121,7 +121,7 @@ final class Verification {
 			return array( 'pending' => isset( $state['digest'] ) && $state['attempts'] < 5, 'message' => $message );
 		}
 		$out = array( 'verified' => true, 'message' => $message );
-		if ( $ready && ( 'verified' === $message || 'check' === $op || 'reserve' === $op ) ) {
+		if ( $ready && ( 'verified' === $message || 'check' === $op || 'reserve' === $op || 'checkout' === $op ) ) {
 			$throttle = 'oac_lookup_' . self::hash( $cart . $op );
 			if ( get_transient( $throttle ) ) {
 				return array_merge( $out, array( 'message' => 'slow' ) );
@@ -134,10 +134,20 @@ final class Verification {
 				return array( 'message' => 'retry' );
 			}
 			$out['courses'] = $result;
-			if ( 'reserve' === $op && ! array_diff( $result, array( 'eligible' ) ) ) {
+			if ( in_array( $op, array( 'reserve', 'checkout' ), true ) && ! array_diff( $result, array( 'eligible' ) ) ) {
 				$out['message'] = self::reserve( $state['email'], $session, $keys ) ? 'reserved' : 'busy';
 			}
 		}
 		return $out;
+	}
+
+	public static function identity_hash( string $cart ): string {
+		$session = 'oac_student_' . self::hash( $cart );
+		$state = get_transient( $session );
+		if ( ! is_array( $state ) || ( $state['until'] ?? 0 ) <= time() || empty( $state['verified'] )
+			|| ! is_string( $state['email'] ?? null ) ) {
+			return '';
+		}
+		return self::hash( Config::ids()['location_id'] . '|' . strtolower( trim( $state['email'] ) ) );
 	}
 }

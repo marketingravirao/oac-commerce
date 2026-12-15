@@ -128,6 +128,45 @@ final class Catalogue {
 		return $public;
 	}
 
+	public static function authoritative( array $keys ): array|string {
+		$ids = Config::ids();
+		if ( '' === $ids['location_id'] || '' === $ids['store_id'] ) {
+			return 'configuration';
+		}
+		$products = GHL_API::live_products();
+		if ( is_string( $products ) ) {
+			return $products;
+		}
+		$out = array();
+		foreach ( $keys as $key ) {
+			$row = Mappings::all()[ $key ] ?? null;
+			if ( ! is_array( $row ) || empty( $row['enabled'] ) || ! self::valid_row( $row, $key ) ) {
+				return 'invalid';
+			}
+			$product = $products[ $row['product'] ] ?? null;
+			if ( ! self::available( $product, $ids['location_id'] )
+				|| true !== ( $product->availableInStore ?? null )
+				|| ! in_array( $product->productType ?? null, array( 'DIGITAL', 'digital' ), true )
+				|| $ids['location_id'] !== ( $product->locationId ?? null ) ) {
+				return 'stale';
+			}
+			$prices = GHL_API::live_prices( $row['product'] );
+			if ( is_string( $prices ) ) {
+				return $prices;
+			}
+			$price = $prices[ $row['price'] ] ?? null;
+			$quote = self::quote( $price, $row['product'], $ids['location_id'] );
+			if ( null === $quote ) {
+				return 'stale';
+			}
+			$out[ $key ] = array(
+				'product' => $row['product'], 'price' => $row['price'],
+				'name' => $row['name'], 'amount_minor' => $quote['amount_minor'],
+			);
+		}
+		return $out;
+	}
+
 	private static function snapshot( bool $refresh ): array {
 		$ids = Config::ids();
 		$rows = Mappings::all();

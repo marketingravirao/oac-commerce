@@ -37,7 +37,18 @@ final class GHL_API {
 		return self::pages( 'prices', $product );
 	}
 
-	private static function pages( string $field, string $product = '' ) {
+	public static function live_products() {
+		return self::pages( 'products', '', true );
+	}
+
+	public static function live_prices( string $product ) {
+		if ( ! preg_match( '/^[a-f0-9]{24}$/D', $product ) ) {
+			return 'invalid';
+		}
+		return self::pages( 'prices', $product, true );
+	}
+
+	private static function pages( string $field, string $product = '', bool $student_read = false ) {
 		$ids    = Config::ids();
 		$path   = $product ? '/products/' . rawurlencode( $product ) . '/price' : '/products/';
 		$params = array( 'locationId' => $ids['location_id'], 'limit' => self::PAGE_SIZE );
@@ -49,7 +60,7 @@ final class GHL_API {
 		$total = null;
 		do {
 			$params['offset'] = count( $rows );
-			$page = self::get( $path . '?' . http_build_query( $params, '', '&', PHP_QUERY_RFC3986 ), 'v3' );
+			$page = self::get( $path . '?' . http_build_query( $params, '', '&', PHP_QUERY_RFC3986 ), 'v3', $student_read );
 			if ( is_string( $page ) ) {
 				return $page;
 			}

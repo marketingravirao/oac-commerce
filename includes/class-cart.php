@@ -53,7 +53,7 @@ final class Cart {
 		$op = $input['op'] ?? '';
 		$key = $input['key'] ?? '';
 		$invalid = array( 'status' => 400, 'error' => 'Invalid cart request.' );
-		if ( ! in_array( $op, array( 'read', 'add', 'remove', 'accept', 'send', 'verify', 'check', 'reserve' ), true )
+		if ( ! in_array( $op, array( 'read', 'add', 'remove', 'accept', 'send', 'verify', 'check', 'reserve', 'checkout' ), true )
 			|| array_diff( array_keys( $input ), array( 'action', 'op', 'key', 'revision', 'email', 'code' ) )
 			|| ! is_string( $key ) || ( in_array( $op, array( 'add', 'remove' ), true )
 				? ! preg_match( '/^[a-z][a-z0-9_-]{0,63}$/D', $key ) : '' !== $key ) ) {
@@ -131,8 +131,24 @@ final class Cart {
 			if ( $items !== $before && ! set_transient( $id, $items, max( 1, $expires - time() ) ) ) {
 				return array( 'status' => 503, 'error' => 'Could not save cart. Reload and try again.' );
 			}
+			$student = Verification::handle( $id, $input, $items, ! empty( $items ) && ! $changed && null !== $total, $deadline );
+			if ( 'checkout' === $op ) {
+				if ( 'reserved' !== ( $student['message'] ?? '' ) ) {
+					return array(
+						'student' => $student, 'remaining' => 0, 'csrf' => $csrf, 'revision' => self::revision( $items, $courses ),
+						'courses' => $courses, 'items' => $items, 'currency' => 'INR', 'changed' => $changed, 'total_minor' => $total,
+						'status' => 409,
+					);
+				}
+				$issued = Checkout::issue( $id, $items, $total );
+				if ( is_string( $issued ) ) {
+					$student['message'] = $issued;
+				} else {
+					$student['checkout'] = $issued['redirect'];
+				}
+			}
 			return array(
-				'student' => Verification::handle( $id, $input, $items, ! empty( $items ) && ! $changed && null !== $total, $deadline ),
+				'student' => $student,
 				'remaining' => 0, 'csrf' => $csrf, 'revision' => self::revision( $items, $courses ),
 				'courses' => $courses, 'items' => $items, 'currency' => 'INR',
 				'changed' => $changed, 'total_minor' => $total,

@@ -33,7 +33,7 @@ final class Settings {
 			return '';
 		}
 		$action = $_POST['oac_action'] ?? '';
-		if ( ! in_array( $action, array( 'save', 'test' ), true ) ) {
+		if ( ! in_array( $action, array( 'save', 'checkout', 'test' ), true ) ) {
 			return 'blocked';
 		}
 		check_admin_referer( 'oac_commerce_' . $action, 'oac_nonce' );
@@ -42,6 +42,9 @@ final class Settings {
 				$result = GHL_API::test_location();
 				Operations::record( 'connection', $result );
 				return $result;
+			}
+			if ( 'checkout' === $action ) {
+				return Config::save_checkout_url( is_string( $_POST['oac_checkout_url'] ?? null ) ? wp_unslash( $_POST['oac_checkout_url'] ) : '' );
 			}
 			$ids = $_POST['oac_ids'] ?? null;
 			return is_array( $ids ) ? Config::save( wp_unslash( $ids ) ) : 'invalid';
@@ -84,6 +87,16 @@ final class Settings {
 			<?php wp_nonce_field( 'oac_commerce_test', 'oac_nonce', false ); ?>
 			<input type="hidden" name="oac_action" value="test">
 			<?php submit_button( 'Test saved location', 'secondary' ); ?>
+		</form>
+		<h2>GHL checkout bridge</h2>
+		<p>Configure only the approved HTTPS GHL checkout page origin. Do not use this field for payment initiation.</p>
+		<form method="post">
+			<?php wp_nonce_field( 'oac_commerce_checkout', 'oac_nonce', false ); ?>
+			<input type="hidden" name="oac_action" value="checkout">
+			<p><label for="oac-checkout">Checkout URL</label><br>
+				<input class="regular-text" id="oac-checkout" name="oac_checkout_url" type="url"
+					maxlength="500" pattern="https://app\.onlineastrologyclasses\.com/.+" value="<?php echo esc_attr( Config::checkout_url() ); ?>"></p>
+			<?php submit_button( 'Save checkout URL', 'secondary' ); ?>
 		</form>
 		</div>
 		<?php
