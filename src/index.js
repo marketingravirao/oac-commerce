@@ -1,11 +1,26 @@
 /** @jsxRuntime classic */
 /** @jsx createElement */
 import { createElement, createRoot, useEffect, useRef, useState } from '@wordpress/element';
-import { Button, Notice, Spinner, TextControl } from '@wordpress/components';
+import { Notice, Spinner, TextControl } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
 import apiFetch from '@wordpress/api-fetch';
 import Courses from './courses';
+import './generated.css';
 import './index.css';
+import { Card, Button, Badge } from './ui';
+import { toast, Toaster } from 'sonner';
+import {
+	BookOpen,
+	CheckCircle2,
+	Settings2,
+	Plug,
+	Database,
+	Activity,
+	KeyRound,
+	Server,
+	Store,
+	ArrowUpRight,
+} from 'lucide-react';
 
 const routes = {
 	dashboard: 'overview',
@@ -38,126 +53,197 @@ function connection(status) {
 
 function Facts({ items }) {
 	return (
-		<dl className="oac-facts">
-			{Object.entries(items).map(([label, value]) => (
-				<div key={label}>
-					<dt>{label}</dt>
-					<dd>{value}</dd>
+		<dl>
+			{Object.entries(items).map(([k, v]) => (
+				<div key={k}>
+					<dt>{k}</dt>
+					<dd>{v}</dd>
 				</div>
 			))}
 		</dl>
 	);
 }
-
+function Health({ s }) {
+	return (
+		<Card icon={Plug} title="GoHighLevel">
+			<Badge good={s.connection?.success}>{connection(s)}</Badge>
+			<Facts
+				items={{
+					'Last verified': date(s.connection?.lastSuccess),
+					'Credential present': yes(s.credential),
+				}}
+			/>
+		</Card>
+	);
+}
+function Env({ s }) {
+	return (
+		<Card icon={Server} title="Environment">
+			<Facts
+				items={{
+					Environment: s.environment,
+					'OAC Commerce': s.version,
+					WordPress: s.wordpress,
+					PHP: s.php,
+				}}
+			/>
+		</Card>
+	);
+}
 function Summary({ data, diagnostics }) {
 	const s = data.status;
-	const info = {
-		'Plugin version': s.version,
-		Environment: s.environment,
-		'Location connection': connection(s),
-		'Last verified': date(s.connection?.lastSuccess),
-		'Last catalogue refresh': date(s.lastRefresh),
-		Cache: s.cache,
-	};
-	const details = diagnostics
-		? {
-				WordPress: s.wordpress,
-				PHP: s.php,
-				'Credential present': yes(s.credential),
-				'Location configured': yes(s.location),
-				'Store configured': yes(s.store),
-				'Connection error': s.connection?.error || '—',
-				'Last refresh attempt': date(s.refresh?.at),
-				'Refresh error': s.refresh?.error || '—',
-		  }
-		: {};
+	const events = [
+		['Connection test', s.connection],
+		['Catalogue refresh', s.refresh],
+	]
+		.filter(([, v]) => v?.at)
+		.sort((a, b) => b[1].at - a[1].at);
 	return (
 		<div>
 			{!diagnostics && (
-				<div className="oac-counts">
-					{Object.entries({
-						Configured: data.total,
-						Enabled: data.enabled,
-						Disabled: data.total - data.enabled,
-						Eligible: data.eligible ?? '—',
-					}).map(([key, value]) => (
-						<section key={key}>
-							<span>{key}</span>
-							<strong>{value}</strong>
-						</section>
+				<div className="metrics">
+					{[
+						['Configured courses', data.total, BookOpen],
+						['Enabled courses', data.enabled, CheckCircle2],
+						['Needs configuration', data.incomplete ?? '—', Settings2],
+					].map(([name, count, I]) => (
+						<Card key={name} title={name} icon={I}>
+							<b>{count}</b>
+						</Card>
 					))}
 				</div>
 			)}
-			<Facts items={{ ...info, ...details }} />
-			{!diagnostics && (
-				<nav className="oac-actions" aria-label="OAC shortcuts">
-					{['Courses', 'Settings', 'Diagnostics'].map((label) => (
-						<Button
-							key={label}
-							variant="secondary"
-							href={window.oacAdmin.base + label.toLowerCase()}
-						>
-							{label}
-						</Button>
-					))}
-				</nav>
-			)}
+			<div className="panels">
+				<Health s={s} />
+				<Card title="Catalogue" icon={Database}>
+					<Badge good={s.cache === 'Current'}>{s.cache}</Badge>
+					<Facts
+						items={{ 'Last refresh': date(s.lastRefresh), 'Store configured': yes(s.store) }}
+					/>
+				</Card>
+				{diagnostics ? (
+					<Env s={s} />
+				) : (
+					<Card title="Quick actions" icon={ArrowUpRight}>
+						{['Courses', 'Settings', 'Diagnostics'].map((label) => (
+							<a key={label} href={window.oacAdmin.base + label.toLowerCase()}>
+								{label}
+								<ArrowUpRight />
+							</a>
+						))}
+					</Card>
+				)}
+				{diagnostics ? (
+					<Card title="API diagnostics" icon={Activity}>
+						<Facts
+							items={{
+								'Location configured': yes(s.location),
+								'Last test': date(s.connection?.at),
+								'Refresh attempt': date(s.refresh?.at),
+							}}
+						/>
+						<details>
+							<summary>Recorded errors</summary>
+							<p>{s.connection?.error || 'No recorded connection error'}</p>
+							<p>{s.refresh?.error || 'No recorded refresh error'}</p>
+						</details>
+					</Card>
+				) : (
+					<Card title="Latest recorded activity" icon={Activity}>
+						{events.length ? (
+							events.map(([label, v]) => (
+								<p key={label}>
+									{label} · {v.success ? 'Succeeded' : 'Failed'}
+									<small>{date(v.at)}</small>
+								</p>
+							))
+						) : (
+							<p>No recorded activity yet.</p>
+						)}
+					</Card>
+				)}
+			</div>
 		</div>
 	);
 }
-
 function Settings({ data, run, busy }) {
-	const [ids, setIds] = useState(data.ids);
-	useEffect(() => setIds(data.ids), [data.ids.location_id, data.ids.store_id]);
+	const [ids, set] = useState(data.ids),
+		s = data.status;
 	const dirty = Object.keys(ids).some((k) => ids[k] !== data.ids[k]);
+	const valid = (k) => (k === 'store_id' && !ids[k]) || /^[a-zA-Z0-9]{1,64}$/.test(ids[k]);
 	return (
-		<div className="oac-panel">
+		<div className="panels">
 			<form
 				onSubmit={(e) => {
 					e.preventDefault();
 					if (dirty) run('settings', 'PUT', { ids }, 'Settings saved.');
 				}}
 			>
-				{['location_id', 'store_id'].map((k) => (
-					<TextControl
+				{['location_id', 'store_id'].map((k, i) => (
+					<Card
 						key={k}
-						label={k === 'location_id' ? 'GHL Location ID' : 'GHL Store ID'}
-						required={k === 'location_id'}
-						pattern="[A-Za-z0-9]{1,64}"
-						maxLength={64}
-						value={ids[k]}
-						disabled={busy}
-						onChange={(v) => setIds({ ...ids, [k]: v })}
-					/>
+						title={i ? 'Store configuration' : 'GoHighLevel configuration'}
+						icon={i ? Store : Plug}
+					>
+						<label>
+							{i ? 'Store ID' : 'Location ID'}
+							<input
+								value={ids[k]}
+								onChange={(e) => set({ ...ids, [k]: e.target.value })}
+								disabled={busy}
+								aria-invalid={!valid(k)}
+							/>
+						</label>
+						{!valid(k) && <p role="alert">Use 1–64 letters or digits.</p>}
+						<small>
+							{i
+								? 'Required for catalogue refresh.'
+								: 'Changing IDs switches the active mapping set.'}
+						</small>
+					</Card>
 				))}
-				<p>Changing identifiers switches to the mappings for that location and store.</p>
-				<Button type="submit" variant="primary" disabled={busy || !dirty}>
-					Save settings
-				</Button>
+				<div className="line spread tw-gap-3">
+					{busy ? 'Updating…' : dirty ? 'Unsaved changes' : 'Saved settings'}
+					<Button
+						type="submit"
+						variant="primary"
+						disabled={busy || !dirty || !Object.keys(ids).every(valid)}
+					>
+						Save settings
+					</Button>
+				</div>
 			</form>
-			<h2>Location connection</h2>
-			<p>Server credential: {data.status.credential ? 'Configured' : 'Missing'}</p>
-			<p>{connection(data.status)}</p>
-			{data.status.connection?.error && <p>{data.status.connection.error}</p>}
-			<Button
-				variant="secondary"
-				disabled={busy || dirty || !ids.location_id}
-				onClick={() =>
-					run('connection', 'POST', {}, 'Connection verified. The location matches the saved ID.')
-				}
-			>
-				Test saved connection
-			</Button>
+			<div className="stack">
+				<Card icon={Plug} title="Connection verification">
+					<p>{connection(s)}</p>
+					{s.connection?.error && <p>{s.connection.error}</p>}
+					<Button
+						disabled={busy || dirty || !ids.location_id}
+						onClick={() =>
+							run(
+								'connection',
+								'POST',
+								{},
+								'Connection verified. The location matches the saved ID.',
+							)
+						}
+					>
+						Test saved connection
+					</Button>
+				</Card>
+				<Card title="Server credential" icon={KeyRound}>
+					<Badge good={s.credential}>{s.credential ? 'Configured' : 'Missing'}</Badge>
+				</Card>
+				<Env s={s} />
+			</div>
 		</div>
 	);
 }
-
 function message(e) {
 	return /^oac_[a-z_]+$/.test(e?.code)
 		? e.message
-		: __('Request failed. Reload and check your session.', 'oac-commerce');
+		: 'Request failed. Reload and check your session.';
 }
-
 export function App({ page }) {
 	const [data, setData] = useState(null);
 	const [busy, setBusy] = useState(false);
@@ -200,6 +286,7 @@ export function App({ page }) {
 			await request(path, method, { ...body, revision: data.revision });
 			saved = true;
 			await read();
+			toast.success(success);
 			setNotice({ status: 'success', text: success });
 			return true;
 		} catch (e) {
@@ -221,20 +308,28 @@ export function App({ page }) {
 			setBusy(false);
 		}
 	}
-	const alert = notice && (
+	const alert = notice?.status === 'error' && (
 		<Notice status={notice.status} isDismissible={!!data} onRemove={() => setNotice(null)}>
 			{notice.text}
 		</Notice>
 	);
 	return (
 		<main aria-busy={busy || (!data && !notice)}>
-			<h1>
-				OAC Commerce{' '}
-				<span>{page === 'dashboard' ? 'Overview' : page[0].toUpperCase() + page.slice(1)}</span>
-			</h1>
+			<Toaster position="bottom-right" toastOptions={{ unstyled: true }} />
+			<header className="line spread">
+				<div>
+					<small>OAC Commerce</small>
+					<h1>{page === 'dashboard' ? 'Overview' : page[0].toUpperCase() + page.slice(1)}</h1>
+				</div>
+				{data && (
+					<Badge>
+						{data.status.environment} · v{data.status.version}
+					</Badge>
+				)}
+			</header>
 			{alert}
 			{busy || (!data && !notice) ? (
-				<div role="status">
+				<div role="status" className="skeleton">
 					<Spinner /> {busy ? 'Updating…' : 'Loading…'}
 				</div>
 			) : null}

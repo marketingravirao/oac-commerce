@@ -129,7 +129,7 @@ async function main() {
 			revision: 'mock',
 			ids: { location_id: 'Example', store_id: 'Store' },
 			status: {
-				version: '0.3.0',
+				version: '0.4.0',
 				environment: 'staging',
 				wordpress: '6.3',
 				php: '8.2',
@@ -141,6 +141,7 @@ async function main() {
 				lastRefresh: 1797292800,
 			},
 			total: 4,
+			incomplete: 3,
 			enabled: 0,
 			eligible: 0,
 			rows,
@@ -188,17 +189,36 @@ async function main() {
 		await mount('courses');
 		await resolve({ ...data, rows: rows.slice(0, 4) });
 		await wait('Master of Astrology');
+		check(
+			await page.evaluate(() => document.querySelectorAll('tbody tr').length === 4),
+			'four visible courses',
+		);
+		check(await page.evaluate(()=>document.querySelectorAll('#oac-admin main h1').length===1),'single page heading');
 		await shot('courses');
+		await page.click('button[aria-label=Columns]');
+		await wait('Eligibility');
+		check(await page.evaluate(()=>!!document.querySelector('#oac-admin [role=menu]')),'scoped column menu');
+		check(!!(await page.$('[role=menuitemcheckbox]')), 'columns');
+		await page.keyboard.press('Escape');
+		await page.waitForSelector('[role=menu]', { hidden: true });
 		await page.setViewport({ width: 390, height: 844 });
 		check(
 			await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
 			'contained mobile table',
 		);
+		check(
+			await page.evaluate(
+				() => document.querySelector('tbody button').getBoundingClientRect().right <= innerWidth,
+			),
+			'visible mobile actions',
+		);
+		await shot('mobile');
 		await page.setViewport({ width: 1240, height: 760 });
 		await click('Add course');
 		await wait('Stable course key');
 		await page.waitForFunction(() => window.calls.some((c) => c.path.includes('/posts?search=')));
 		await page.waitForFunction(() => !document.querySelector('[role=dialog] .components-spinner'));
+		check(await page.evaluate(()=>!!document.querySelector('#oac-admin [role=dialog][aria-labelledby]')),'scoped labelled sheet');
 		await shot('editor');
 		check(!!(await page.$('[role=dialog]')), 'dialog opened');
 		await page.keyboard.press('Escape');
@@ -207,8 +227,11 @@ async function main() {
 		await page.waitForFunction(() => !!window.next);
 		await resolve(data);
 		await wait('Catalogue refreshed');
+		check(await page.evaluate(()=>!!document.querySelector('#oac-admin [data-sonner-toast]')),'scoped notification');
 		await wait('Page 1 of 6');
 		check((await page.$$('tbody tr')).length === 20, 'pagination');
+		await page.click('thead button');
+		check(await page.evaluate(() => !!document.querySelector('th[aria-sort]')), 'sorting');
 		await click('Next');
 		await wait('Page 2 of 6');
 		await page.select('select', 'enabled');
@@ -219,7 +242,8 @@ async function main() {
 		await page.type('input[type=text]', 'Predictive');
 		await wait('1 course ·');
 		check((await page.$$('tbody tr')).length === 1, 'search');
-		await click('Edit');
+		await page.click('button[aria-label^="Actions for"]');
+		await page.click('[role=menuitem]');
 		await wait('Stable course key');
 		check(
 			await page.evaluate(() => document.querySelector('[role=dialog] input[type=text]').disabled),
@@ -242,7 +266,8 @@ async function main() {
 		);
 		await resolve(data);
 		await wait('Mapping saved.');
-		await click('Enable');
+		await page.click('button[aria-label^="Actions for"]');
+		await page.evaluate(() => document.querySelectorAll('[role=menuitem]')[1].click());
 		await wait('I verified the CRM');
 		check(
 			await page.evaluate(
@@ -253,7 +278,8 @@ async function main() {
 		await page.keyboard.press('Escape');
 		await page.waitForFunction(() => !document.querySelector('[role=dialog]'));
 		await page.evaluate(() => (window.fixtureFailure = true));
-		await click('Remove');
+		await page.click('button[aria-label^="Actions for"]');
+		await page.evaluate(() => document.querySelectorAll('[role=menuitem]')[2].click());
 		await wait('I confirm removal');
 		check(
 			await page.evaluate(

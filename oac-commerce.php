@@ -2,7 +2,7 @@
 /**
  * Plugin Name: OAC Commerce
  * Description: Staging-only HighLevel connection and course catalogue for Online Astrology Classes.
- * Version: 0.3.0
+ * Version: 0.4.0
  * Requires at least: 6.3
  * Requires PHP: 7.4
  * Text Domain: oac-commerce
@@ -12,7 +12,7 @@ namespace OAC\Commerce;
 
 defined( 'ABSPATH' ) || exit;
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const PLUGIN_FILE = __FILE__;
 
 foreach ( array( 'config', 'ghl-api', 'mappings', 'catalogue', 'operations', 'rest' ) as $module ) {

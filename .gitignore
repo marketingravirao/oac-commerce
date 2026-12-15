@@ -11,3 +11,5 @@ wp-config.php
 /node_modules/
 /dist/
 /coverage/
+/src/generated.css
+/build/*.map

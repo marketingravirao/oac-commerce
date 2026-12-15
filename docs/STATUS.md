@@ -1,6 +1,6 @@
 # OAC Commerce development status
 
-**15 December 2026 · Phase 2.1 local build complete · Awaiting review**
+**15 December 2026 · Phase 2.2 local build complete · Awaiting review**
 
 At discovery, read all 12 sections of `../../START.md` in the shared workspace. That brief sits outside both repositories. This review covered local files and Git metadata only. No code, deployment, remote API calls, payments, workflow changes or settings changes. No runtime tests performed.
 
@@ -197,8 +197,20 @@ Earlier browser fixture failures were corrected before the full passing run. The
 
 ### Remaining work after explicit staging approval
 
-- [ ] Follow [manual Phase 2.1 checks](../README.md#manual-phase-21-staging-verification-after-approval). Confirm actual WordPress 7.2 integration, old URLs, fallback, unchanged saved mappings, page-specific assets and all four screens. Verify the 6.3 and PHP 7.4 minimums in a separate compatible environment.
+- [ ] Follow [manual Phase 2.1 checks](../README.md#manual-phase-22-staging-verification-after-approval). Confirm actual WordPress 7.2 integration, old URLs, fallback, unchanged saved mappings, page-specific assets and all four screens. Verify the 6.3 and PHP 7.4 minimums in a separate compatible environment.
 - [ ] Check actual cookies, roles, REST nonces, logging, database advisory lock support and simultaneous updates. No real WordPress, MySQL or upstream requests were involved in local tests.
 - [ ] Complete pending Phase 2 items. Refresh remains synchronous. Large catalogues may hit hosting timeouts. Search returns up to 30 published posts per query. Before the first recorded test, v0.3.0 has no historical connection timestamp from v0.2.0.
 
 Stop at the Phase 2.1 review gate. No deployment or Phase 3 work is authorized.
+
+## Phase 2.2 local review | v0.4.0
+
+Redesigned all four pages with scoped design tokens, a local shadcn/ui Sheet adaptation, Radix Dialog 1.1.15 and Dropdown Menu 2.1.16, Tailwind 3.4.17 without Preflight, Lucide React 0.468.0, TanStack React Table 8.21.3 and Sonner 1.7.4. Retained WordPress element, api-fetch and the searchable post selector. Existing REST paths and fields remain. The overview gains an incomplete count and course rows gain optional same-host HTTPS thumbnails. No data migration, backend pricing, locking, authorization or fallback changes.
+
+- Checked WordPress 7.2 core package manifest and matched React/ReactDOM 18.3.1 locally. The production bundle references core handles, with no bundled React runtime detected. No access to actual staging or other WordPress installation.
+- npm run build passed. Git tracks build/index.js (170392 bytes), index.css (6542), index-rtl.css (6536) and index.asset.php (181). Production selector scope and dependency checks passed. Old dist output is not the current release.
+- PHP 8.2.36 passed 14 syntax checks and all 298 simulated assertions (91 foundation, 113 catalogue, 94 REST/admin). Headless Chrome passed 32 browser assertions with local WordPress component packages and mocked REST, including sorting, mobile actions, scoped portals and notifications, keyboard selection, confirmation, search, pagination and failure states.
+- Fixture captures: [Overview](previews/overview.png), [Courses](previews/courses.png), [Sheet](previews/editor.png), [Settings](previews/settings.png), [Diagnostics](previews/diagnostics.png), [Mobile](previews/mobile.png).
+- Outstanding: real WordPress shell and other-plugin isolation, keyboard and screen-reader review, real permissions, locks and logs, previous Phase 2 acceptance tasks. Recheck loaders after package upgrades. See [staging checklist](../README.md#manual-phase-22-staging-verification-after-approval).
+
+Stopped at the local visual and technical review gate. No deployment, Git commit, push or Phase 3 work.

@@ -130,6 +130,9 @@ final class Rest {
 			$out['ids'] = Config::ids();
 		} elseif ( 'overview' === $path ) {
 			$out['total'] = count( $rows );
+			$out['incomplete'] = count( array_filter( $rows, static function ( $row ) {
+				return empty( $row['enum'] ) || ! Mappings::valid( $row );
+			} ) );
 			$out['enabled'] = count( array_filter( array_column( $rows, 'enabled' ) ) );
 			$out['eligible'] = isset( $data['time'] ) ? count( $data['courses'] ) : null;
 		} elseif ( 'catalogue' === $path || 'mappings' === $path ) {
@@ -138,7 +141,9 @@ final class Rest {
 				$post = $row['post'];
 				$title = $post && 'course' === get_post_type( (int) $post ) && 'publish' === get_post_status( (int) $post )
 					? wp_strip_all_tags( get_the_title( (int) $post ) ) . ' (#' . $post . ')' : '';
+				$image = $title && function_exists( 'get_the_post_thumbnail_url' ) ? get_the_post_thumbnail_url( (int) $post, 'thumbnail' ) : false;
 				$out['rows'][] = array(
+					'thumbnail' => $image && wp_parse_url( $image, PHP_URL_HOST ) === wp_parse_url( home_url(), PHP_URL_HOST ) ? esc_url_raw( $image, array( 'https' ) ) : null,
 					'mapping' => array_intersect_key( $row, Mappings::LABELS + array( 'enabled' => true ) ),
 					'postTitle' => $title, 'quote' => $data['preview'][ $key ] ?? null,
 					'eligible' => isset( $data['courses'][ $key ] ),

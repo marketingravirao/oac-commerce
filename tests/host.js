@@ -1,3 +1,4 @@
+import React from 'react';import ReactDOM from 'react-dom';window.React=React;window.ReactDOM=ReactDOM;
 // Local stand-in for the WordPress-provided globals, never included in the release.
 import * as components from '@wordpress/components';
 import * as element from '@wordpress/element';

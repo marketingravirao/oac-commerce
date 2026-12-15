@@ -1,19 +1,25 @@
 {
   "name": "oac-commerce",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "scripts": {
-    "start": "wp-scripts start",
-    "build": "wp-scripts build && node scripts/check-assets.cjs",
+    "start": "tailwindcss -i src/utilities.css -o src/generated.css && wp-scripts start",
+    "build": "tailwindcss -i src/utilities.css -o src/generated.css --minify && wp-scripts build && node scripts/check-assets.cjs",
     "test": "node tests/browser.cjs",
     "release": "npm run build && node scripts/release.cjs"
   },
   "dependencies": {
+    "@radix-ui/react-dialog": "1.1.15",
+    "@radix-ui/react-dropdown-menu": "2.1.16",
+    "@tanstack/react-table": "8.21.3",
     "@wordpress/api-fetch": "6.32.2",
     "@wordpress/components": "25.1.12",
     "@wordpress/element": "5.12.2",
     "@wordpress/i18n": "4.35.2",
-    "@wordpress/icons": "9.26.3"
+    "@wordpress/icons": "9.26.3",
+    "lucide-react": "0.468.0",
+    "sonner": "1.7.4",
+    "tailwindcss": "3.4.17"
   },
   "devDependencies": {
     "@wordpress/scripts": "30.18.0"

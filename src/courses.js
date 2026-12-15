@@ -2,16 +2,22 @@
 /** @jsx createElement */
 import { createElement, useState, useEffect } from '@wordpress/element';
 import {
-	Button,
 	CheckboxControl,
 	ComboboxControl,
-	Modal,
 	Notice,
 	SelectControl,
 	Spinner,
 	TextControl,
 } from '@wordpress/components';
-import { plus, rotateRight } from '@wordpress/icons';
+import { Button, Modal, Menu, Badge } from './ui';
+import {
+	useReactTable,
+	getCoreRowModel,
+	getPaginationRowModel,
+	getSortedRowModel,
+	flexRender,
+} from '@tanstack/react-table';
+import { Plus, RefreshCw, Search, Columns3, Ellipsis, ArrowUpDown, BookOpen } from 'lucide-react';
 import { __ } from '@wordpress/i18n';
 
 const fields = {
@@ -208,209 +214,222 @@ function Editor({ editor, close, run, request, busy, alert }) {
 }
 
 export default function Courses({ data, busy, run, request, alert }) {
-	const [search, setSearch] = useState('');
-	const [filter, setFilter] = useState('all');
-	const [sort, setSort] = useState('name');
-	const [desc, setDesc] = useState(false);
-	const [page, setPage] = useState(1);
-	const [editor, setEditor] = useState(null);
-	const value = (r) =>
-		sort === 'price'
-			? r.quote?.amount_minor ?? -1
-			: sort === 'eligible'
-			? Number(r.eligible)
-			: r.mapping[sort];
-	const rows = data.rows
-		.filter(
-			({ mapping: m, eligible, postTitle }) =>
-				[m.name, m.key, postTitle].join(' ').toLowerCase().includes(search.toLowerCase().trim()) &&
-				{ all: true, enabled: m.enabled, disabled: !m.enabled, eligible, unavailable: !eligible }[
-					filter
-				],
-		)
-		.sort(
-			(a, b) =>
-				(desc ? -1 : 1) *
-				String(value(a)).localeCompare(String(value(b)), undefined, { numeric: true }),
-		);
-	const pages = Math.max(1, Math.ceil(rows.length / 20));
-	const current = Math.min(page, pages);
+	const [search, query] = useState(''),
+		[status, filter] = useState('all'),
+		[eligible, limit] = useState('all'),
+		[editor, edit] = useState(null);
+	const open = (action, row = { mapping: blank }) => edit({ action, row });
+	const rows = window.wp.element.useMemo(
+		() =>
+			data.rows.filter(
+				(r) =>
+					[r.mapping.name, r.mapping.key, r.mapping.product, r.postTitle]
+						.join(' ')
+						.toLowerCase()
+						.includes(search.trim().toLowerCase()) &&
+					(status === 'all' || r.mapping.enabled === (status === 'enabled')) &&
+					(eligible === 'all' || r.eligible === (eligible === 'yes')),
+			),
+		[data, search, status, eligible],
+	);
+	const cols = [
+		[
+			'Course',
+			(r) => r.mapping.name,
+			(r) => (
+				<div className="line">
+					<span className="tile">
+						{r.thumbnail ? <img alt="" src={r.thumbnail} loading="lazy" /> : <BookOpen />}
+					</span>
+					<div>
+						<strong>{r.mapping.name}</strong>
+						<small>{r.mapping.key}</small>
+					</div>
+				</div>
+			),
+		],
+		[
+			'Price',
+			(r) => r.quote?.amount_minor ?? -1,
+			(r) =>
+				r.quote
+					? '₹' +
+					  Math.floor(r.quote.amount_minor / 100).toLocaleString('en-IN') +
+					  '.' +
+					  String(r.quote.amount_minor % 100).padStart(2, '0') +
+					  ' INR'
+					: '—',
+		],
+		[
+			'Status',
+			(r) => Number(r.mapping.enabled),
+			(r) => <Badge good={r.mapping.enabled}>{r.mapping.enabled ? 'Enabled' : 'Disabled'}</Badge>,
+		],
+		[
+			'Eligibility',
+			(r) => Number(r.eligible),
+			(r) => (
+				<Badge good={r.eligible} warn={r.mapping.enabled && !r.eligible}>
+					{r.eligible ? 'Eligible' : !r.mapping.enabled ? 'Not enabled' : 'Unavailable'}
+				</Badge>
+			),
+		],
+		[
+			'WordPress',
+			(r) => r.postTitle,
+			(r) => r.postTitle || (r.mapping.post ? 'Unavailable' : 'Not linked'),
+		],
+		[
+			'Actions',
+			null,
+			(r) => (
+				<Menu
+					label={'Actions for ' + r.mapping.name}
+					items={['edit', r.mapping.enabled ? 'disable' : 'enable', 'remove'].map((a) => [
+						a[0].toUpperCase() + a.slice(1),
+						() => open(a, r),
+					])}
+				>
+					<Ellipsis />
+				</Menu>
+			),
+		],
+	].map(([id, accessorFn, render]) => ({
+		id,
+		accessorFn: accessorFn || undefined,
+		header: id,
+		cell: (ctx) => render(ctx.row.original),
+		enableHiding: !['Course', 'Actions'].includes(id),
+	}));
+	const table = useReactTable({
+		data: rows,
+		columns: cols,
+		getCoreRowModel: getCoreRowModel(),
+		getSortedRowModel: getSortedRowModel(),
+		getPaginationRowModel: getPaginationRowModel(),
+		initialState: { pagination: { pageSize: 20, pageIndex: 0 } },
+	});
 	const ready = data.status.location && data.status.store;
-	const open = (action, row = { mapping: blank }) => setEditor({ action, row });
 	return (
 		<div>
-			<div className="oac-toolbar">
-				<TextControl
-					label="Search courses"
-					value={search}
-					onChange={(v) => {
-						setSearch(v);
-						setPage(1);
-					}}
-				/>
-				<SelectControl
-					label="Filter"
-					value={filter}
-					options={['All', 'Enabled', 'Disabled', 'Eligible', 'Unavailable'].map((label) => ({
-						label,
-						value: label.toLowerCase(),
-					}))}
-					onChange={(v) => {
-						setFilter(v);
-						setPage(1);
-					}}
-				/>
-				<SelectControl
-					label="Sort by"
-					value={sort}
-					options={['Name', 'Key', 'Price', 'Enabled', 'Eligible'].map((label) => ({
-						label,
-						value: label.toLowerCase(),
-					}))}
-					onChange={setSort}
-				/>
-				<Button variant="tertiary" onClick={() => setDesc(!desc)}>
-					{desc ? 'Descending ↓' : 'Ascending ↑'}
-				</Button>
-				<div className="oac-actions">
+			<div className="line spread">
+				<p>
+					{data.rows.length} configured · {data.rows.filter((r) => r.mapping.enabled).length}{' '}
+					enabled
+				</p>
+				<div className="line">
 					<Button
-						icon={rotateRight}
-						variant="secondary"
 						disabled={busy || !ready}
 						onClick={() => run('catalogue/refresh', 'POST', {}, 'Catalogue refreshed.')}
 					>
+						<RefreshCw />
 						Refresh catalogue
 					</Button>
-					<Button
-						icon={plus}
-						variant="primary"
-						disabled={busy || !ready}
-						onClick={() => open('add')}
-					>
-						{__('Add course', 'oac-commerce')}
+					<Button variant="primary" disabled={busy || !ready} onClick={() => open('add')}>
+						<Plus />
+						Add course
 					</Button>
 				</div>
 			</div>
-			{!ready || data.status.cache !== 'Current' ? (
+			{data.status.cache !== 'Current' && (
 				<Notice status="warning" isDismissible={false}>
-					{!ready
-						? 'Save both identifiers in Settings first.'
-						: 'Cache: ' +
-						  data.status.cache +
-						  '. Refresh the catalogue to check current prices and eligibility.'}
+					{ready
+						? 'Cache: ' + data.status.cache + '. Refresh to check prices.'
+						: 'Configure your location and store in Settings.'}
 				</Notice>
-			) : (
-				<p>
-					Last refreshed {new Date(data.status.lastRefresh * 1000).toLocaleString()} · Prices expire
-					after five minutes.
-				</p>
 			)}
-			{rows.length ? (
-				<div>
-					<div className="oac-scroll" tabIndex={0} role="region" aria-label="Course mappings">
-						<table className="widefat striped">
-							<thead>
-								<tr>
-									{[
-										'Course / key',
-										'GHL price',
-										'Status',
-										'Eligibility',
-										'WordPress course',
-										'Actions',
-									].map((label) => (
-										<th key={label} scope="col">
-											{label}
-										</th>
+			<div className="gridbox">
+				<div className="line tools">
+					<label className="lookup">
+						<Search />
+						<input
+							type="text"
+							aria-label="Search courses"
+							placeholder="Search courses or IDs…"
+							value={search}
+							onChange={(e) => query(e.target.value)}
+						/>
+					</label>
+					<select aria-label="Status" value={status} onChange={(e) => filter(e.target.value)}>
+						<option value="all">All statuses</option>
+						<option value="enabled">Enabled</option>
+						<option value="disabled">Disabled</option>
+					</select>
+					<select aria-label="Eligibility" value={eligible} onChange={(e) => limit(e.target.value)}>
+						<option value="all">All eligibility</option>
+						<option value="yes">Eligible</option>
+						<option value="no">Ineligible</option>
+					</select>
+					<Menu
+						label="Columns"
+						items={table
+							.getAllLeafColumns()
+							.filter((c) => c.getCanHide())
+							.map((c) => [c.id, (v) => c.toggleVisibility(v), c.getIsVisible()])}
+					>
+						<Columns3 />
+						Columns
+					</Menu>
+				</div>
+				<div className="scroll" tabIndex={0} aria-label="Course results" role="region">
+					<table>
+						<thead>
+							<tr>
+								{table.getHeaderGroups()[0].headers.map((h) => (
+									<th
+										key={h.id}
+										aria-sort={
+											h.column.getIsSorted()
+												? h.column.getIsSorted() === 'asc'
+													? 'ascending'
+													: 'descending'
+												: undefined
+										}
+									>
+										{h.column.getCanSort() ? (
+											<button onClick={h.column.getToggleSortingHandler()}>
+												{h.id}
+												<ArrowUpDown />
+											</button>
+										) : (
+											h.id
+										)}
+									</th>
+								))}
+							</tr>
+						</thead>
+						<tbody>
+							{table.getRowModel().rows.map((r) => (
+								<tr key={r.original.mapping.key}>
+									{r.getVisibleCells().map((c) => (
+										<td key={c.id} data-col={c.column.id}>
+											{flexRender(c.column.columnDef.cell, c.getContext())}
+										</td>
 									))}
 								</tr>
-							</thead>
-							<tbody>
-								{rows.slice((current - 1) * 20, current * 20).map((row) => {
-									const { mapping: m, quote } = row;
-									return (
-										<tr key={m.key}>
-											<th scope="row">
-												<strong>{m.name}</strong>
-												<br />
-												<code>{m.key}</code>
-											</th>
-											<td>
-												{quote
-													? quote.currency +
-													  ' ' +
-													  Math.floor(quote.amount_minor / 100).toLocaleString('en-IN') +
-													  '.' +
-													  String(quote.amount_minor % 100).padStart(2, '0')
-													: '—'}
-											</td>
-											<td>{m.enabled ? 'Enabled' : 'Disabled'}</td>
-											<td>
-												{row.eligible
-													? 'Eligible'
-													: !m.enabled
-													? 'Not enabled'
-													: !quote
-													? 'Unavailable'
-													: 'Ineligible'}
-											</td>
-											<td>{row.postTitle || (m.post ? 'Unavailable (#' + m.post + ')' : '—')}</td>
-											<td>
-												<div className="oac-actions">
-													{['edit', m.enabled ? 'disable' : 'enable', 'remove'].map((a) => (
-														<Button
-															key={a}
-															variant="link"
-															isDestructive={a === 'remove'}
-															disabled={busy}
-															aria-label={actions[a] + ' ' + m.name}
-															onClick={() => open(a, row)}
-														>
-															{a[0].toUpperCase() + a.slice(1)}
-														</Button>
-													))}
-												</div>
-											</td>
-										</tr>
-									);
-								})}
-							</tbody>
-						</table>
-					</div>
-					<div className="oac-actions oac-pages">
-						<span aria-live="polite">
-							{rows.length} {rows.length === 1 ? 'course' : 'courses'} · Page {current} of {pages}
-						</span>
-						{pages > 1 && (
-							<Button
-								disabled={current === 1}
-								variant="secondary"
-								onClick={() => setPage(current - 1)}
-							>
-								Previous
-							</Button>
-						)}
-						{pages > 1 && (
-							<Button
-								disabled={current === pages}
-								variant="secondary"
-								onClick={() => setPage(current + 1)}
-							>
-								Next
-							</Button>
-						)}
-					</div>
+							))}
+						</tbody>
+					</table>
 				</div>
-			) : (
-				<p className="oac-panel">
-					{data.rows.length
-						? 'No courses match your filters.'
-						: 'No mappings yet. Add a course to get started.'}
-				</p>
-			)}
-			{editor && (
-				<Editor {...{ editor, run, request, busy, alert }} close={() => setEditor(null)} />
-			)}
+				{!rows.length && (
+					<p className="empty">
+						{data.rows.length ? 'No courses match your filters.' : 'Add your first course mapping.'}
+					</p>
+				)}
+				<footer className="line spread">
+					{rows.length} {rows.length === 1 ? 'course' : 'courses'} · Page{' '}
+					{table.getState().pagination.pageIndex + 1} of {table.getPageCount() || 1}
+					<div className="line">
+						<Button disabled={!table.getCanPreviousPage()} onClick={() => table.previousPage()}>
+							Previous
+						</Button>
+						<Button disabled={!table.getCanNextPage()} onClick={() => table.nextPage()}>
+							Next
+						</Button>
+					</div>
+				</footer>
+			</div>
+			{editor && <Editor {...{ editor, run, request, busy, alert }} close={() => edit(null)} />}
 		</div>
 	);
 }

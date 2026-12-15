@@ -1,6 +1,22 @@
-# OAC Commerce 0.3.0
+# OAC Commerce 0.4.0
 
-Phase 2.1 adds a native WordPress React interface under **OAC Commerce**. Local review only. Staging remains on the owner-reported v0.2.0. No cart, checkout, payment, enrolment or GHL write functionality is introduced.
+Phase 2.2 redesigns a native WordPress React interface under **OAC Commerce**. Local review only. Staging remains on the owner-reported v0.2.0. No cart, checkout, payment, enrolment or GHL write functionality is introduced.
+
+## Phase 2.2 interface
+
+The redesigned pages use the existing WordPress admin shell and REST operations. The overview counts incomplete mappings (missing CRM enum or failed mapping validation) separately from disabled mappings. The activity panel uses only the most recent stored connection and refresh attempts. Additive response fields are incomplete on Overview and thumbnail for published linked courses with local HTTPS featured images. No option migration. The table falls back to a book icon.
+
+| UI dependency | Version |
+|---|---|
+| Radix Dialog / Dropdown Menu | 1.1.15 / 2.1.16 |
+| TanStack React Table | 8.21.3 |
+| Tailwind CSS | 3.4.17 |
+| Lucide React | 0.468.0 |
+| Sonner | 1.7.4 |
+
+src/ui.js contains the local shadcn/ui Sheet adaptation and shared controls. See LICENSE-shadcn.txt. The searchable published-course selector continues using WordPress ComboboxControl. TanStack handles pagination, sorting and column visibility. The scoped CSS tokens live in src/index.css. Tailwind uses tw- utilities scoped to #oac-admin with Preflight disabled. The webpack loaders adapt Radix JSX to wp-element and remove Sonner's global style injection. Recheck both when upgrading dependencies. Regenerate utilities with npm run build after adding classes. The [WordPress 7.2 core manifest](https://github.com/WordPress/wordpress-develop/blob/7.2/package.json) pins React and ReactDOM 18.3.1. Both are external dependencies in generated metadata.
+
+After build, run npm test and php tests/rest.php. Local checks passed 32 browser assertions and 298 PHP assertions. JS 170392 bytes, CSS 6542 bytes, RTL CSS 6536 bytes, metadata 181 bytes. Use Git-tracked production assets for deployment after separate approval. Include LICENSE-shadcn.txt. Do not use an older dist folder. No server Node installation is required. Use the staging checklist below plus verify scoped portals, keyboard focus return, mobile menus, thumbnail fallback and style isolation against other plugins.
 
 ## Administration
 
@@ -20,8 +36,8 @@ oac-commerce/
     class-admin.php, class-rest.php, class-operations.php
     class-config.php, class-ghl-api.php, class-mappings.php, class-catalogue.php
     class-settings.php, class-catalogue-admin.php  (PHP fallback)
-  src/       index.js, courses.js, index.css
-  scripts/   check-assets.cjs, release.cjs
+  src/       index.js, courses.js, ui.js, runtime.js, index.css, utilities.css
+  scripts/   check-assets.cjs, release.cjs, jsx.cjs, sonner.cjs
   tests/     foundation.php, catalogue.php, rest.php, browser.cjs, host.js
   docs/      STATUS.md, previews/
   package.json, package-lock.json
@@ -46,7 +62,7 @@ npm test
 npm run release          # production rebuild and local allowlisted dist/oac-commerce
 ```
 
-The release command refuses to replace an existing release directory. Archive the previous local output before another packaging run. The lockfile is part of the source changes and should be committed with package.json when Git writes are approved. Generated build and dist directories are ignored.
+The release command refuses to replace an existing release directory. Archive the previous local output before another packaging run. The lockfile is part of the source changes and should be committed with package.json when Git writes are approved. Git tracks production JS, CSS, RTL CSS and PHP metadata in build/. Generated utility CSS, maps, node_modules, .tools and dist are excluded.
 
 The REST suite includes both older suites. Run it after building so the React menu path is exercised. It uses WordPress, database and HTTP doubles without real credentials. Browser tests use webpack and puppeteer-core supplied by the locked WordPress scripts toolchain. They launch installed Chrome, defaulting to C:/Program Files/Google/Chrome/Application/chrome.exe. Set OAC_CHROME to a local Chromium executable if needed. The isolated test host loads the baseline components and simulated REST responses. No WordPress installation or GHL data is used. Run OAC_SCREENSHOTS=1 npm test in Git Bash to regenerate [local fixture screenshots](docs/previews/).
 
@@ -63,7 +79,7 @@ The REST suite includes both older suites. Run it after building so the React me
 
 Source packages follow the wp-6.3 registry tags. Core 7.2 is owner-reported. The newer package exports were inspected locally, including primitives 5.0.1. This is a package-level compatibility check. Both WordPress runtimes still need integration testing. DataViews has no wp-6.3 tag, so the course list uses a semantic table and native controls. React state is page-local and requires no shared data store.
 
-[WordPress scripts](https://developer.wordpress.org/block-editor/reference-guides/packages/packages-scripts/) and [dependency extraction](https://developer.wordpress.org/block-editor/reference-guides/packages/packages-dependency-extraction-webpack-plugin/) generate index.asset.php. Classic JSX uses wp-element to avoid a newer JSX runtime requirement. The bundle imports wp-api-fetch, wp-components, wp-element, wp-i18n and wp-primitives from core. Icon definitions are compiled into the bundle. React and ReactDOM are supplied by WordPress. Only the four registered admin screen hooks enqueue scripts and styles.
+[WordPress scripts](https://developer.wordpress.org/block-editor/reference-guides/packages/packages-scripts/) and [dependency extraction](https://developer.wordpress.org/block-editor/reference-guides/packages/packages-dependency-extraction-webpack-plugin/) generate index.asset.php. Classic JSX uses wp-element to avoid a newer JSX runtime requirement. The bundle imports wp-api-fetch, wp-components, wp-element, wp-i18n and the React and ReactDOM handles from core. Icon definitions are compiled into the bundle. React and ReactDOM are supplied by WordPress. Only the four registered admin screen hooks enqueue scripts and styles.
 
 ## Administration REST API
 
@@ -89,7 +105,7 @@ Only package the reviewed contents of dist/oac-commerce. These include the plugi
 
 Previous GET bookmarks under options-general.php?page=oac-commerce and options-general.php?page=oac-courses redirect to the new Settings and Courses screens. For a temporary PHP fallback set `define( 'OAC_COMMERCE_LEGACY_ADMIN', true );` in untracked wp-config.php before WordPress loads. The original pages then appear under Settings. Missing production assets also trigger fallback. Remove the constant after verifying the new build. The switch changes the UI and retains REST permissions and data. It does not restore an earlier plugin version.
 
-## Manual Phase 2.1 staging verification after approval
+## Manual Phase 2.2 staging verification after approval
 
 1. Capture a backup and review the v0.2.0 settings, mapping count, statuses and existing server rules. Install only the reviewed release after explicit authorization. Keep the same server credential. Confirm admin navigation, old bookmarks and unchanged IDs/mappings. Test the fallback and return to React.
 2. Verify Overview has no automatic GHL calls. Confirm plugin assets are absent from unrelated administration pages and the frontend. Check mobile layout, keyboard focus and dialog dismissal on actual WordPress 7.2. Test the minimum supported WordPress and PHP versions separately.
