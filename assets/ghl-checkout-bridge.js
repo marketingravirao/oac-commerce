@@ -83,7 +83,8 @@
 		sendParent({ type: 'oac-checkout-error' });
 		box.textContent = error.message || 'Checkout could not be validated.';
 		var back = document.createElement('a');
-		back.href = 'https://staging.onlineastrologyclasses.com/cart/';
+		back.href = 'https://staging.onlineastrologyclasses.com/shopping-cart/';
+		back.target = '_top';
 		back.textContent = ' Return to your cart';
 		box.appendChild(back);
 	});
