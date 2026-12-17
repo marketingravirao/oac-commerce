@@ -51,13 +51,14 @@ class Fixture {
 			'contactId' => 'contact123', 'status' => 'completed', 'paymentStatus' => 'paid',
 			'currency' => 'INR', 'amount' => $amount / 100, 'items' => $order_items,
 			'createdAt' => '2026-12-17T06:00:00+00:00', 'liveMode' => false,
-			'markAsTest' => false, 'providerAccountId' => 'rzp_test_fixture', 'provider' => 'Razorpay',
 		);
 		self::$transaction = (object) array(
 			'_id' => 'trans123', 'status' => 'succeeded', 'entityType' => 'order',
 			'entityId' => 'order123', 'currency' => 'INR', 'amount' => $amount / 100,
-			'amountRefunded' => 0, 'liveMode' => false, 'markAsTest' => false,
-			'providerAccountId' => 'rzp_test_fixture', 'provider' => 'Razorpay',
+			'amountRefunded' => 0, 'liveMode' => false,
+			'paymentProviderType' => 'custom-provider',
+			'customProvider' => (object) array( 'name' => 'Razorpay' ),
+			'paymentProviderConnectedAccount' => 'rzp_test_fixture',
 		);
 		self::$contact = (object) array(
 			'id' => 'contact123', 'locationId' => 'x31fkxV6KjWe48HYdq6S',
@@ -260,6 +261,8 @@ function payload( string $order = 'order123', string $transaction = 'trans123', 
 
 Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line001', 'amount_minor' => 1299900 ) ) );
 check( ! property_exists( Fixture::$order, 'locationId' ), 'authoritative order fixture omits top-level locationId' );
+check( ! property_exists( Fixture::$order, 'markAsTest' ) && ! property_exists( Fixture::$transaction, 'markAsTest' ),
+	'verified test mode does not require markAsTest' );
 check( Config::enrolment_processing(), 'explicit staging test gate opens' );
 check( Enrolment_Processor::enqueue_webhook( payload() ), 'enqueue authenticated-contract fixture' );
 $key = process_key();
@@ -313,6 +316,7 @@ Fixture::reset( array(
 	array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line002', 'amount_minor' => 1299900 ),
 	array( 'product' => $row_b['product'], 'price' => $row_b['price'], 'line' => 'line003', 'amount_minor' => 1299900 ),
 ) );
+Fixture::$transaction->customProvider->name = 'rAzOrPaY';
 $multi = payload();
 $multi->customData->payment_amount = '25998.00';
 Enrolment_Processor::enqueue_webhook( $multi );
@@ -392,27 +396,39 @@ Enrolment_Processor::process( $key );
 check( 'manual_review' === job()['status'] && 1 === Fixture::$notifications, 'notification timeout is not blindly redelivered' );
 
 $cases = array(
-	'refund' => static function () { Fixture::$transaction->amountRefunded = 100; },
-	'unknown mapping' => static function () { Fixture::$order->items[0]->product->_id = str_repeat( 'e', 24 ); },
-	'contact mismatch' => static function () { Fixture::$contact->id = 'othercontact'; },
-	'live mismatch' => static function () { Fixture::$transaction->markAsTest = true; },
-	'order before processing boundary' => static function () { Fixture::$order->createdAt = '2026-12-16T23:59:59+00:00'; },
-	'webhook amount mismatch' => static function () {},
+	'refund' => array( static function () { Fixture::$transaction->amountRefunded = 100; }, 'transaction_authority' ),
+	'unknown mapping' => array( static function () { Fixture::$order->items[0]->product->_id = str_repeat( 'e', 24 ); }, 'unknown_mapping' ),
+	'contact mismatch' => array( static function () { Fixture::$contact->id = 'othercontact'; }, 'contact_identity' ),
+	'order before processing boundary' => array( static function () { Fixture::$order->createdAt = '2026-12-16T23:59:59+00:00'; }, 'order_before_start' ),
+	'webhook amount mismatch' => array( static function () {}, 'payment_allocation' ),
+	'missing order live mode' => array( static function () { unset( Fixture::$order->liveMode ); }, 'order_live_mode_missing' ),
+	'missing transaction live mode' => array( static function () { unset( Fixture::$transaction->liveMode ); }, 'transaction_live_mode_missing' ),
+	'conflicting live modes' => array( static function () { Fixture::$order->liveMode = true; }, 'payment_mode_conflict' ),
+	'reverse conflicting live modes' => array( static function () { Fixture::$transaction->liveMode = true; }, 'payment_mode_conflict' ),
+	'live modes' => array( static function () { Fixture::$order->liveMode = Fixture::$transaction->liveMode = true; }, 'payment_live_mode' ),
+	'missing provider type' => array( static function () { unset( Fixture::$transaction->paymentProviderType ); }, 'transaction_provider_type_missing' ),
+	'wrong provider type' => array( static function () { Fixture::$transaction->paymentProviderType = 'razorpay'; }, 'transaction_provider_type' ),
+	'missing custom provider' => array( static function () { unset( Fixture::$transaction->customProvider ); }, 'transaction_custom_provider_missing' ),
+	'missing provider name' => array( static function () { unset( Fixture::$transaction->customProvider->name ); }, 'transaction_provider_name_missing' ),
+	'wrong provider name' => array( static function () { Fixture::$transaction->customProvider->name = 'Other'; }, 'transaction_provider_name' ),
+	'missing provider account' => array( static function () { unset( Fixture::$transaction->paymentProviderConnectedAccount ); }, 'transaction_provider_account_missing' ),
+	'live provider account' => array( static function () { Fixture::$transaction->paymentProviderConnectedAccount = 'rzp_live_fixture'; }, 'transaction_provider_account_not_test' ),
 );
-foreach ( $cases as $label => $change ) {
+foreach ( $cases as $label => $case ) {
 	$GLOBALS['options'] = array(
 		'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
 		Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 		Mappings::option() => array( 'course_a' => $row_a ),
 	);
 	Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line006', 'amount_minor' => 1299900 ) ) );
-	$change();
+	$case[0]();
 	$event = payload();
 	if ( 'webhook amount mismatch' === $label ) $event->customData->payment_amount = '1.00';
 	Enrolment_Processor::enqueue_webhook( $event );
 	$key = process_key();
 	Enrolment_Processor::process( $key );
-	check( 'quarantined' === job()['status'] && empty( Fixture::$writes ), $label . ' quarantined before writes' );
+	check( 'quarantined' === job()['status'] && $case[1] === job()['error'] && empty( Fixture::$writes ),
+		$label . ' quarantined with specific error before writes' );
 }
 
 $GLOBALS['options'] = array(

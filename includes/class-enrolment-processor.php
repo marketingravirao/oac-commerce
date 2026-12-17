@@ -359,52 +359,45 @@ final class Enrolment_Processor {
 		if ( null === $order_amount || null === $txn_amount || $order_amount !== $txn_amount ) {
 			throw new \RuntimeException( 'payment_amount' );
 		}
-		$mode = self::mode( array( $order, $txn ) );
-		if ( 'test' !== $mode ) {
-			throw new \RuntimeException( 'payment_mode' );
-		}
+		self::validate_payment_mode( $order, $txn );
 		return $txn;
 	}
 
-	private static function mode( array $sources ): string {
-		$live_seen = $mark_seen = false;
-		$live_invalid = $mark_invalid = false;
-		$test_account = false;
-		$live_account = false;
-		$provider = false;
-		$walk = static function ( $node ) use ( &$walk, &$live_seen, &$mark_seen, &$live_invalid, &$mark_invalid, &$test_account, &$live_account, &$provider ) {
-			if ( is_object( $node ) || is_array( $node ) ) {
-				foreach ( $node as $key => $value ) {
-					$name = strtolower( (string) $key );
-					if ( 'livemode' === $name && is_bool( $value ) ) {
-						$live_seen = true;
-						$live_invalid = $live_invalid || $value;
-					} elseif ( 'markastest' === $name && is_bool( $value ) ) {
-						$mark_seen = true;
-						$mark_invalid = $mark_invalid || $value;
-					} elseif ( is_string( $value ) && false !== strpos( $name, 'provider' ) && false !== strpos( $name, 'account' )
-						&& 0 === strpos( strtolower( $value ), 'rzp_test_' ) ) {
-						$test_account = true;
-					} elseif ( is_string( $value ) && false !== strpos( $name, 'provider' ) && false !== strpos( $name, 'account' )
-						&& 0 === strpos( strtolower( $value ), 'rzp_live_' ) ) {
-						$live_account = true;
-					} elseif ( in_array( $name, array( 'provider', 'gateway', 'paymentprovider', 'paymentgateway' ), true )
-						&& is_string( $value ) && 'razorpay' === strtolower( $value ) ) {
-						$provider = true;
-					}
-					if ( is_object( $value ) || is_array( $value ) ) {
-						$walk( $value );
-					}
-				}
-			}
-		};
-		foreach ( $sources as $source ) {
-			$walk( $source );
+	private static function validate_payment_mode( object $order, object $transaction ): void {
+		if ( ! property_exists( $order, 'liveMode' ) || ! is_bool( $order->liveMode ) ) {
+			throw new \RuntimeException( 'order_live_mode_missing' );
 		}
-		if ( $live_invalid || $mark_invalid || $live_account ) {
-			return 'invalid';
+		if ( ! property_exists( $transaction, 'liveMode' ) || ! is_bool( $transaction->liveMode ) ) {
+			throw new \RuntimeException( 'transaction_live_mode_missing' );
 		}
-		return $live_seen && $mark_seen && ! $live_invalid && ! $mark_invalid && $test_account && ! $live_account && $provider ? 'test' : 'unknown';
+		if ( $order->liveMode !== $transaction->liveMode ) {
+			throw new \RuntimeException( 'payment_mode_conflict' );
+		}
+		if ( true === $order->liveMode ) {
+			throw new \RuntimeException( 'payment_live_mode' );
+		}
+		if ( ! property_exists( $transaction, 'paymentProviderType' ) || ! is_string( $transaction->paymentProviderType ) ) {
+			throw new \RuntimeException( 'transaction_provider_type_missing' );
+		}
+		if ( 'custom-provider' !== $transaction->paymentProviderType ) {
+			throw new \RuntimeException( 'transaction_provider_type' );
+		}
+		if ( ! is_object( $transaction->customProvider ?? null ) ) {
+			throw new \RuntimeException( 'transaction_custom_provider_missing' );
+		}
+		if ( ! is_string( $transaction->customProvider->name ?? null ) ) {
+			throw new \RuntimeException( 'transaction_provider_name_missing' );
+		}
+		if ( 'razorpay' !== strtolower( $transaction->customProvider->name ) ) {
+			throw new \RuntimeException( 'transaction_provider_name' );
+		}
+		if ( ! is_string( $transaction->paymentProviderConnectedAccount ?? null )
+			|| '' === $transaction->paymentProviderConnectedAccount ) {
+			throw new \RuntimeException( 'transaction_provider_account_missing' );
+		}
+		if ( 0 !== strpos( $transaction->paymentProviderConnectedAccount, 'rzp_test_' ) ) {
+			throw new \RuntimeException( 'transaction_provider_account_not_test' );
+		}
 	}
 
 	private static function contact( array $job ): object {
@@ -587,7 +580,10 @@ final class Enrolment_Processor {
 				'order_response', 'order_id_mismatch', 'order_contact_mismatch', 'order_location_conflict',
 				'order_alt_id_mismatch', 'order_alt_type_mismatch', 'order_status', 'order_payment_status',
 				'order_currency', 'order_date', 'order_before_start', 'transaction_authority', 'transaction_missing', 'payment_amount',
-				'payment_mode', 'contact_identity', 'order_items', 'order_line', 'unknown_mapping',
+				'order_live_mode_missing', 'transaction_live_mode_missing', 'payment_mode_conflict', 'payment_live_mode',
+				'transaction_provider_type_missing', 'transaction_provider_type', 'transaction_custom_provider_missing',
+				'transaction_provider_name_missing', 'transaction_provider_name', 'transaction_provider_account_missing',
+				'transaction_provider_account_not_test', 'contact_identity', 'order_items', 'order_line', 'unknown_mapping',
 				'ambiguous_mapping', 'payment_allocation', 'order_changed', 'webhook_contract',
 				'webhook_metadata', 'identity_conflict', 'duplicate_purchase', 'already_enrolled',
 				'record_conflict', 'amount_overflow', 'ambiguous_transaction',
