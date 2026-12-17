@@ -74,6 +74,11 @@ final class Checkout {
 			'permission_callback' => array( self::class, 'permission' ),
 			'callback' => array( self::class, 'redeem' ),
 		) );
+		register_rest_route( Rest::NS, '/checkout/resume', array(
+			'methods' => 'POST',
+			'permission_callback' => array( self::class, 'resume_permission' ),
+			'callback' => array( self::class, 'resume' ),
+		) );
 		register_rest_route( Rest::NS, '/checkout/status', array(
 			'methods' => 'GET',
 			'permission_callback' => array( self::class, 'status_permission' ),
@@ -123,7 +128,8 @@ final class Checkout {
 		}
 		return '<section class="oac-checkout" data-oac-checkout data-checkout-url="' . esc_attr( $checkout_url )
 			. '" data-checkout-origin="' . esc_attr( $origin ) . '" data-confirmation-url="' . esc_attr( home_url( '/order-confirmation/' ) )
-			. '" data-cart-url="' . esc_attr( home_url( '/cart/' ) ) . '">'
+			. '" data-cart-url="' . esc_attr( home_url( '/cart/' ) ) . '" data-resume-url="' . esc_attr( rest_url( Rest::NS . '/checkout/resume' ) )
+			. '" data-resume-nonce="' . esc_attr( wp_create_nonce( 'wp_rest' ) ) . '">'
 			. '<div class="oac-checkout-loading" data-oac-checkout-loading role="status" aria-live="polite"><span class="oac-checkout-skeleton"></span><span class="oac-checkout-skeleton"></span><span class="oac-checkout-skeleton"></span><p>Preparing your secure checkout…</p></div>'
 			. '<iframe class="oac-checkout-frame" data-oac-checkout-frame title="Secure OAC checkout" loading="eager" referrerpolicy="strict-origin-when-cross-origin" hidden></iframe>'
 			. '<div class="oac-checkout-error" data-oac-checkout-error role="alert" hidden><p data-oac-checkout-message>Checkout could not be initialized.</p><a data-oac-checkout-fallback target="_blank" rel="noopener noreferrer" hidden>Open secure checkout in a new tab</a><a href="' . esc_url( home_url( '/cart/' ) ) . '">Return to your cart</a></div>'
@@ -194,16 +200,7 @@ final class Checkout {
 				'price' => $live[ $key ]['price'],
 				'amount_minor' => $live[ $key ]['amount_minor'],
 			);
-			$native[] = array(
-				'_id' => $live[ $key ]['product'],
-				'name' => $live[ $key ]['name'],
-				'selectedPrice' => array(
-					'_id' => $live[ $key ]['price'], 'name' => $live[ $key ]['name'] . ' @ ' . intdiv( $live[ $key ]['amount_minor'], 100 ),
-					'type' => 'one_time', 'currency' => 'INR', 'amount' => intdiv( $live[ $key ]['amount_minor'], 100 ) + ( ( $live[ $key ]['amount_minor'] % 100 ) / 100 ),
-					'variantOptionIds' => array(), 'trackInventory' => false, 'isDigitalProduct' => true,
-				),
-				'quantity' => 1, 'buyNowQuantity' => 1, 'showName' => false, 'isDigitalProduct' => true,
-			);
+			$native[] = self::native_product( $live[ $key ] );
 		}
 		if ( $live_total !== $total ) {
 			return 'stale';
@@ -217,7 +214,7 @@ final class Checkout {
 			|| isset( $parts['query'] ) || isset( $parts['fragment'] ) ) {
 			return 'configuration';
 		}
-		$lock = 'oac_checkout_' . substr( hash( 'sha256', (string) $user_id ), 0, 40 );
+		$lock = self::user_lock_name( $user_id );
 		global $wpdb;
 		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s,0)', $lock ) ) ) {
 			return 'busy';
@@ -240,6 +237,7 @@ final class Checkout {
 				'items' => $confirmation_items,
 				'total_minor' => $live_total,
 				'redeemed' => false,
+				'token_id' => $id,
 			);
 			$snapshot = array(
 				'until' => $now + self::TTL,
@@ -267,9 +265,127 @@ final class Checkout {
 				}
 				return 'retry';
 			}
-			return array( 'redirect' => $local_checkout . '#oac_checkout=' . rawurlencode( $token ) );
+			return array( 'redirect' => $local_checkout . '?oac_context=' . rawurlencode( $context_id ) . '#oac_checkout=' . rawurlencode( $token ) );
 		} finally {
 			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
+		}
+	}
+
+	public static function resume_permission( $request ) {
+		if ( ! Config::staging() || 'POST' !== $request->get_method() || ! is_user_logged_in()
+			|| ! Account::customer( wp_get_current_user() )
+			|| ! wp_verify_nonce( $request->get_header( 'X-WP-Nonce' ), 'wp_rest' ) ) {
+			return new \WP_Error( 'oac_checkout_resume_blocked', 'Sign in to continue checkout.', array( 'status' => 403 ) );
+		}
+		return true;
+	}
+
+	public static function resume( $request ) {
+		nocache_headers();
+		header( 'Cache-Control: private, no-store' );
+		$body = $request->get_json_params();
+		$context_id = is_array( $body ) ? ( $body['context_id'] ?? '' ) : '';
+		$user_id = get_current_user_id();
+		if ( ! is_string( $context_id ) || '' === $context_id ) {
+			$context_id = get_transient( 'oac_checkout_latest_' . $user_id );
+		}
+		if ( ! is_string( $context_id ) || ! preg_match( '/^oac_checkout_context_[a-f0-9]{32}$/D', $context_id ) ) {
+			return new \WP_Error( 'oac_checkout_resume_expired', 'This checkout session expired. Return to your cart and start checkout again.', array( 'status' => 410 ) );
+		}
+
+		$user_lock = self::user_lock_name( $user_id );
+		global $wpdb;
+		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s,0)', $user_lock ) ) ) {
+			return new \WP_Error( 'oac_checkout_resume_busy', 'Checkout is being updated. Please retry.', array( 'status' => 409 ) );
+		}
+		try {
+			$latest = get_transient( 'oac_checkout_latest_' . $user_id );
+			$session = get_transient( $context_id );
+			$user = wp_get_current_user();
+			$email = strtolower( trim( sanitize_email( $user->user_email ?? '' ) ) );
+			if ( ! is_string( $latest ) || ! hash_equals( $latest, $context_id )
+				|| ! is_array( $session ) || ! self::valid_context( $session )
+				|| ! array_key_exists( 'token_id', $session )
+				|| ( $session['until'] ?? 0 ) <= time()
+				|| ( $session['user_id'] ?? null ) !== $user_id
+				|| ! is_email( $email ) || ! hash_equals( (string) ( $session['email_hash'] ?? '' ), hash( 'sha256', $email ) ) ) {
+				return new \WP_Error( 'oac_checkout_resume_expired', 'This checkout session expired. Return to your cart and start checkout again.', array( 'status' => 410 ) );
+			}
+
+			if ( ! empty( $session['redeemed'] ) ) {
+				$payment = GHL_API::checkout_payment_status( $session, $email );
+				if ( 'confirmed' === ( $payment['status'] ?? '' ) ) {
+					return new \WP_Error( 'oac_checkout_already_confirmed', 'Payment may already be confirmed. Check your order status before paying again.', array( 'status' => 409 ) );
+				}
+				if ( 'pending' !== ( $payment['status'] ?? '' ) ) {
+					return new \WP_Error( 'oac_checkout_resume_review', 'This checkout cannot be safely resumed. Return to your cart or contact support.', array( 'status' => 409 ) );
+				}
+			}
+
+			$expected_cart = array();
+			foreach ( $session['items'] as $item ) {
+				$expected_cart[ $item['key'] ] = $item['amount_minor'];
+			}
+			$current_cart = get_transient( $session['cart_id'] );
+			if ( ! is_array( $current_cart ) ) {
+				return new \WP_Error( 'oac_checkout_resume_stale', 'Your cart changed. Return to your cart and review it before checkout.', array( 'status' => 409 ) );
+			}
+			ksort( $expected_cart, SORT_STRING );
+			ksort( $current_cart, SORT_STRING );
+			if ( $expected_cart !== $current_cart ) {
+				return new \WP_Error( 'oac_checkout_resume_stale', 'Your cart changed. Return to your cart and review it before checkout.', array( 'status' => 409 ) );
+			}
+
+			$keys = array_column( $session['items'], 'key' );
+			$eligibility = GHL_API::eligibility( $email, $keys );
+			foreach ( $keys as $key ) {
+				if ( 'eligible' !== ( $eligibility[ $key ] ?? null ) ) {
+					return new \WP_Error( 'oac_checkout_resume_eligibility', 'Course access changed. Return to your cart for review.', array( 'status' => 409 ) );
+				}
+			}
+			$live = Catalogue::authoritative( $keys );
+			if ( is_string( $live ) || count( $live ) !== count( $keys ) ) {
+				return new \WP_Error( 'oac_checkout_resume_stale', 'Cart prices or availability changed. Return to your cart for review.', array( 'status' => 409 ) );
+			}
+			$products = self::resume_products( $session['items'], $live );
+			if ( null === $products ) {
+				return new \WP_Error( 'oac_checkout_resume_stale', 'Cart prices or availability changed. Return to your cart for review.', array( 'status' => 409 ) );
+			}
+
+			$remaining = min( self::TTL, $session['until'] - time() );
+			if ( $remaining < 1 ) {
+				return new \WP_Error( 'oac_checkout_resume_expired', 'This checkout session expired. Return to your cart and start checkout again.', array( 'status' => 410 ) );
+			}
+			$token = bin2hex( random_bytes( 32 ) );
+			$id = 'oac_checkout_' . hash( 'sha256', $token );
+			$snapshot = array(
+				'until' => time() + $remaining,
+				'cart' => hash( 'sha256', serialize( array( $session['cart_id'], $expected_cart, $session['total_minor'] ) ) ),
+				'location' => Config::ids()['location_id'],
+				'store' => Config::ids()['store_id'],
+				'keys' => $keys,
+				'identity' => Verification::hash_identity( Config::ids()['location_id'], $email ),
+				'email' => $email,
+				'products' => $products,
+				'user_id' => $user_id,
+				'confirmation_id' => $context_id,
+			);
+			$previous_token = $session['token_id'] ?? '';
+			$session['token_id'] = $id;
+			if ( ! set_transient( $id, $snapshot, $remaining ) ) {
+				return new \WP_Error( 'oac_checkout_resume_storage', 'Checkout could not be resumed. Please retry.', array( 'status' => 503 ) );
+			}
+			if ( ! set_transient( $context_id, $session, max( 1, $session['until'] - time() ) ) ) {
+				delete_transient( $id );
+				return new \WP_Error( 'oac_checkout_resume_storage', 'Checkout could not be resumed. Please retry.', array( 'status' => 503 ) );
+			}
+			if ( is_string( $previous_token ) && preg_match( '/^oac_checkout_[a-f0-9]{64}$/D', $previous_token )
+				&& $previous_token !== $id ) {
+				delete_transient( $previous_token );
+			}
+			return array( 'token' => $token );
+		} finally {
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $user_lock ) );
 		}
 	}
 
@@ -287,7 +403,19 @@ final class Checkout {
 		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s,0)', substr( $id, 0, 64 ) ) ) ) {
 			return new \WP_Error( 'oac_busy_checkout', 'Checkout is busy. Retry.', array( 'status' => 409 ) );
 		}
+		$user_lock = '';
+		$user_lock_acquired = false;
 		try {
+			$snapshot = get_transient( $id );
+			if ( ! is_array( $snapshot ) || ! is_int( $snapshot['user_id'] ?? null ) || $snapshot['user_id'] < 1 ) {
+				delete_transient( $id );
+				return new \WP_Error( 'oac_expired_checkout', 'Invalid or expired checkout.', array( 'status' => 410 ) );
+			}
+			$user_lock = self::user_lock_name( $snapshot['user_id'] );
+			if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s,0)', $user_lock ) ) ) {
+				return new \WP_Error( 'oac_busy_checkout', 'Checkout is busy. Retry.', array( 'status' => 409 ) );
+			}
+			$user_lock_acquired = true;
 			$snapshot = get_transient( $id );
 			delete_transient( $id );
 			if ( ! is_array( $snapshot ) || ( $snapshot['until'] ?? 0 ) <= time()
@@ -311,7 +439,8 @@ final class Checkout {
 				|| $session['until'] <= time()
 				|| $snapshot['confirmation_id'] !== ( $session['id'] ?? null )
 				|| ( $session['user_id'] ?? null ) !== $snapshot['user_id']
-				|| ( $session['email'] ?? null ) !== $email ) {
+				|| ( $session['email'] ?? null ) !== $email
+				|| ( array_key_exists( 'token_id', $session ) && $session['token_id'] !== $id ) ) {
 				return new \WP_Error( 'oac_checkout_context', 'Checkout could not be connected to your order. Return to your cart.', array( 'status' => 409 ) );
 			}
 			$states = GHL_API::eligibility( $email, $snapshot['keys'] );
@@ -339,6 +468,7 @@ final class Checkout {
 				return new \WP_Error( 'oac_stale_checkout', 'Cart prices or availability changed. Return to the OAC cart.', array( 'status' => 409 ) );
 			}
 			$session['redeemed'] = true;
+			$session['token_id'] = '';
 			$session['redeemed_at'] = time();
 			if ( ! set_transient( $snapshot['confirmation_id'], $session, max( 1, $session['until'] - time() ) ) ) {
 				return new \WP_Error( 'oac_checkout_context', 'Checkout could not be connected to your order. Return to your cart.', array( 'status' => 503 ) );
@@ -352,8 +482,50 @@ final class Checkout {
 				'email' => $email,
 			);
 		} finally {
+			if ( $user_lock_acquired ) {
+				$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $user_lock ) );
+			}
 			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', substr( $id, 0, 64 ) ) );
 		}
+	}
+
+	private static function resume_products( array $items, array $live ): ?array {
+		$products = array();
+		foreach ( $items as $item ) {
+			$course = $live[ $item['key'] ] ?? null;
+			if ( ! is_array( $course ) || $item['product'] !== ( $course['product'] ?? null )
+				|| $item['price'] !== ( $course['price'] ?? null )
+				|| $item['amount_minor'] !== ( $course['amount_minor'] ?? null ) ) {
+				return null;
+			}
+			$products[] = self::native_product( $course );
+		}
+		return $products ?: null;
+	}
+
+	private static function native_product( array $course ): array {
+		return array(
+			'_id' => $course['product'],
+			'name' => $course['name'],
+			'selectedPrice' => array(
+				'_id' => $course['price'],
+				'name' => $course['name'] . ' @ ' . intdiv( $course['amount_minor'], 100 ),
+				'type' => 'one_time',
+				'currency' => 'INR',
+				'amount' => intdiv( $course['amount_minor'], 100 ) + ( ( $course['amount_minor'] % 100 ) / 100 ),
+				'variantOptionIds' => array(),
+				'trackInventory' => false,
+				'isDigitalProduct' => true,
+			),
+			'quantity' => 1,
+			'buyNowQuantity' => 1,
+			'showName' => false,
+			'isDigitalProduct' => true,
+		);
+	}
+
+	private static function user_lock_name( int $user_id ): string {
+		return 'oac_checkout_' . substr( hash( 'sha256', (string) $user_id ), 0, 40 );
 	}
 
 	public static function confirmation_status( $request ) {
@@ -438,7 +610,9 @@ final class Checkout {
 			|| ! is_string( $session['cart_id'] ?? null ) || ! preg_match( '/^oac_cart_[a-f0-9]{64}$/D', $session['cart_id'] )
 			|| ! is_array( $session['items'] ?? null ) || ! $session['items'] || count( $session['items'] ) > 100
 			|| ! is_int( $session['total_minor'] ?? null ) || $session['total_minor'] < 1
-			|| ! is_bool( $session['redeemed'] ?? null ) ) {
+			|| ! is_bool( $session['redeemed'] ?? null )
+			|| ( array_key_exists( 'token_id', $session ) && ( ! is_string( $session['token_id'] )
+				|| ( '' !== $session['token_id'] && ! preg_match( '/^oac_checkout_[a-f0-9]{64}$/D', $session['token_id'] ) ) ) ) ) {
 			return false;
 		}
 		$keys = array();

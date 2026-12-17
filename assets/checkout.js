@@ -16,10 +16,14 @@
 		const message = checkout.querySelector('[data-oac-checkout-message]');
 		const fallback = checkout.querySelector('[data-oac-checkout-fallback]');
 		const token = /^#oac_checkout=([a-f0-9]{64})$/.exec(window.location.hash);
+		const contextId = new URLSearchParams(window.location.search).get('oac_context') || '';
 		let target;
 		let timer;
+		let failed = false;
 
 		function fail(text) {
+			if (failed) return;
+			failed = true;
 			window.clearTimeout(timer);
 			loading.hidden = true;
 			if (message) message.textContent = text;
@@ -30,48 +34,83 @@
 			}
 		}
 
-		try {
-			const origin = checkout.dataset.checkoutOrigin;
-			const base = new URL(checkout.dataset.checkoutUrl);
-			const confirmationUrl = new URL(checkout.dataset.confirmationUrl);
-			const cartUrl = new URL(checkout.dataset.cartUrl);
-			if (!token || base.origin !== origin || !['https://app.onlineastrologyclasses.com', 'https://store.onlineastrologyclasses.com'].includes(origin)
-				|| confirmationUrl.origin !== window.location.origin || confirmationUrl.pathname !== '/order-confirmation/'
-				|| cartUrl.origin !== window.location.origin || cartUrl.pathname !== '/cart/') {
-				throw new Error('Checkout could not be initialized. Return to your cart and try again.');
-			}
-			target = new URL(base.href);
-			target.hash = 'oac_checkout=' + token[1];
-			fallback.href = target.href;
-			window.history.replaceState(null, '', window.location.pathname + window.location.search);
-
-			window.addEventListener('message', function (event) {
-				if (event.source !== iframe.contentWindow) return;
-				const data = event.data;
-				if (event.origin === origin && data && typeof data === 'object') {
-					if (data.type === 'oac-checkout-ready') {
-						window.clearTimeout(timer);
-						loading.hidden = true;
-						errorBox.hidden = true;
-						iframe.hidden = false;
-						if (Number.isFinite(data.height)) iframe.style.height = Math.min(2200, Math.max(560, data.height)) + 'px';
-					} else if (data.type === 'oac-checkout-height' && Number.isFinite(data.height)) {
-						iframe.style.height = Math.min(2200, Math.max(560, data.height)) + 'px';
-					} else if (data.type === 'oac-checkout-error') {
-						fail('Secure checkout could not be validated. Return to your cart or open checkout in a new tab.');
-					}
-				} else if (event.origin === window.location.origin && data && data.type === 'oac-order-confirmation-navigation') {
-					window.location.assign(confirmationUrl.href);
+		async function initialize() {
+			try {
+				const origin = checkout.dataset.checkoutOrigin;
+				const base = new URL(checkout.dataset.checkoutUrl);
+				const confirmationUrl = new URL(checkout.dataset.confirmationUrl);
+				const cartUrl = new URL(checkout.dataset.cartUrl);
+				const resumeUrl = new URL(checkout.dataset.resumeUrl);
+				const resumeNonce = checkout.dataset.resumeNonce;
+				if (base.origin !== origin || !['https://app.onlineastrologyclasses.com', 'https://store.onlineastrologyclasses.com'].includes(origin)
+					|| confirmationUrl.origin !== window.location.origin || confirmationUrl.pathname !== '/order-confirmation/'
+					|| cartUrl.origin !== window.location.origin || cartUrl.pathname !== '/cart/'
+					|| resumeUrl.origin !== window.location.origin || !resumeNonce
+					|| (contextId && !/^oac_checkout_context_[a-f0-9]{32}$/.test(contextId))) {
+					throw new Error('Checkout could not be initialized. Return to your cart and try again.');
 				}
-			});
 
-			timer = window.setTimeout(function () {
-				fail('Secure checkout is taking too long to initialize. Return to your cart or open checkout in a new tab.');
-			}, 30000);
-			iframe.src = target.href;
-		} catch (error) {
-			fail(error.message || 'Checkout could not be initialized. Return to your cart and try again.');
+				window.history.replaceState(null, '', window.location.pathname + window.location.search);
+				window.addEventListener('message', function (event) {
+					if (failed) return;
+					if (event.source !== iframe.contentWindow) return;
+					const data = event.data;
+					if (event.origin === origin && data && typeof data === 'object') {
+						if (data.type === 'oac-checkout-ready') {
+							window.clearTimeout(timer);
+							loading.hidden = true;
+							errorBox.hidden = true;
+							iframe.hidden = false;
+							if (Number.isFinite(data.height)) iframe.style.height = Math.min(2200, Math.max(560, data.height)) + 'px';
+						} else if (data.type === 'oac-checkout-height' && Number.isFinite(data.height)) {
+							iframe.style.height = Math.min(2200, Math.max(560, data.height)) + 'px';
+						} else if (data.type === 'oac-checkout-error') {
+							fail('Secure checkout could not be validated. Return to your cart or open checkout in a new tab.');
+						}
+					} else if (event.origin === window.location.origin && data && data.type === 'oac-order-confirmation-navigation') {
+						window.location.assign(confirmationUrl.href);
+					}
+				});
+
+				timer = window.setTimeout(function () {
+					fail('Secure checkout is taking too long to initialize. Return to your cart or open checkout in a new tab.');
+				}, 30000);
+				let tokenValue = token ? token[1] : '';
+				if (!tokenValue) {
+					const response = await fetch(resumeUrl.href, {
+						method: 'POST',
+						credentials: 'same-origin',
+						cache: 'no-store',
+						headers: {
+							'Content-Type': 'application/json',
+							'Accept': 'application/json',
+							'X-WP-Nonce': resumeNonce,
+						},
+						body: JSON.stringify({ context_id: contextId }),
+					});
+					const data = await response.json().catch(function () { return {}; });
+					if (data && data.code === 'oac_checkout_already_confirmed') {
+						window.clearTimeout(timer);
+						window.location.assign(confirmationUrl.href);
+						return;
+					}
+					if (!response.ok || !data || !/^[a-f0-9]{64}$/.test(data.token || '')) {
+						throw new Error(data.message || 'Checkout could not be initialized. Return to your cart and try again.');
+					}
+					tokenValue = data.token;
+				}
+
+				if (failed) return;
+				target = new URL(base.href);
+				target.hash = 'oac_checkout=' + tokenValue;
+				fallback.href = target.href;
+				iframe.src = target.href;
+			} catch (error) {
+				fail(error.message || 'Checkout could not be initialized. Return to your cart and try again.');
+			}
 		}
+
+		initialize();
 	}
 
 	if (window.parent !== window && /\/order-confirmation\/$/.test(window.location.pathname)) {

@@ -52,15 +52,17 @@ class Request {
 	private $method;
 	private $origin;
 	private $body;
-	public function __construct( $method = 'POST', $origin = 'https://app.onlineastrologyclasses.com', $body = array() ) {
+	private $nonce;
+	public function __construct( $method = 'POST', $origin = 'https://app.onlineastrologyclasses.com', $body = array(), $nonce = 'valid_nonce' ) {
 		$this->method = $method;
 		$this->origin = $origin;
 		$this->body = $body;
+		$this->nonce = $nonce;
 	}
 	public function get_method() { return $this->method; }
 	public function get_header( $name ) {
 		if ( 'origin' === strtolower( $name ) ) return $this->origin;
-		return 'x-wp-nonce' === strtolower( $name ) ? 'valid_nonce' : null;
+		return 'x-wp-nonce' === strtolower( $name ) ? $this->nonce : null;
 	}
 	public function get_json_params() { return $this->body; }
 }
@@ -108,6 +110,7 @@ $GLOBALS['pages'] = &$pages;
 $GLOBALS['page_id'] = &$page_id;
 $product = str_repeat( '1', 24 );
 $price = str_repeat( '2', 24 );
+$cart_id = 'oac_cart_' . str_repeat( 'a', 64 );
 Catalogue::$live = array(
 	'master' => array( 'product' => $product, 'price' => $price, 'name' => 'Master', 'amount_minor' => 1549900 ),
 );
@@ -127,15 +130,22 @@ $before_pages = count( $pages );
 Checkout::ensure_pages();
 check( $before_pages === count( $pages ), 'page provisioning is staging-only' );
 Config::$staging = $staging;
-$issued = Checkout::issue( 'oac_cart_' . str_repeat( 'a', 64 ), array( 'master' => 1549900 ), 1549900, 'mj2@myriadsolutionz.com', 17 );
-check( is_array( $issued ) && 0 === strpos( $issued['redirect'], 'https://staging.onlineastrologyclasses.com/checkout/#oac_checkout=' ), 'authorized local checkout fragment redirect issued' );
+$issued = Checkout::issue( $cart_id, array( 'master' => 1549900 ), 1549900, 'mj2@myriadsolutionz.com', 17 );
+check( is_array( $issued ) && 0 === strpos( $issued['redirect'], 'https://staging.onlineastrologyclasses.com/checkout/?oac_context=oac_checkout_context_' )
+	&& false !== strpos( $issued['redirect'], '#oac_checkout=' ), 'authorized checkout redirect carries a resumable context and single-use token' );
 $user_id = 0;
-check( 'verify' === Checkout::issue( 'oac_cart_' . str_repeat( 'a', 64 ), array( 'master' => 1549900 ), 1549900, 'student@example.org', 17 ),
+check( 'verify' === Checkout::issue( $cart_id, array( 'master' => 1549900 ), 1549900, 'student@example.org', 17 ),
 	'checkout issue requires the matching authenticated customer' );
 $user_id = 17;
 check( true === Checkout::status_permission( new Request( 'GET' ) ), 'order status requires valid customer session and REST nonce' );
 $user_id = 0;
 check( Checkout::status_permission( new Request( 'GET' ) ) instanceof \WP_Error, 'unauthenticated order status is denied' );
+$user_id = 17;
+check( true === Checkout::resume_permission( new Request( 'POST' ) ), 'checkout resume requires a valid customer session and REST nonce' );
+$invalid_nonce = Checkout::resume_permission( new Request( 'POST', Config::checkout_origin(), array(), 'invalid_nonce' ) );
+check( $invalid_nonce instanceof \WP_Error && 403 === $invalid_nonce->status, 'invalid checkout resume nonce is denied' );
+$user_id = 0;
+check( Checkout::resume_permission( new Request( 'POST' ) ) instanceof \WP_Error, 'unauthenticated checkout resume is denied' );
 $user_id = 17;
 $parts = parse_url( $issued['redirect'] );
 $token = substr( $parts['fragment'] ?? '', strlen( 'oac_checkout=' ) );
@@ -148,13 +158,57 @@ Config::$checkout_url = 'https://store.onlineastrologyclasses.com/checkout';
 check( Checkout::permission( new Request( 'POST', 'https://store.onlineastrologyclasses.com' ) ), 'published store origin allowed' );
 check( ! Checkout::permission( new Request( 'POST', 'https://app.onlineastrologyclasses.com' ) ), 'preview origin denied when store URL active' );
 check( ! Checkout::permission( new Request( 'POST', '' ) ), 'missing origin denied' );
-$second = Checkout::issue( 'oac_cart_' . str_repeat( 'a', 64 ), array( 'master' => 1549900 ), 1549900, 'student@example.org', 17 );
+$second = Checkout::issue( $cart_id, array( 'master' => 1549900 ), 1549900, 'student@example.org', 17 );
+$second_parts = parse_url( $second['redirect'] );
+parse_str( $second_parts['query'] ?? '', $second_query );
+$second_context = $second_query['oac_context'] ?? '';
+$second_token = substr( $second_parts['fragment'] ?? '', strlen( 'oac_checkout=' ) );
+set_transient( $cart_id, array( 'master' => 1549900 ), 3600 );
+$resumed = Checkout::resume( new Request( 'POST', Config::checkout_origin(), array( 'context_id' => $second_context ) ) );
+check( is_array( $resumed ) && preg_match( '/^[a-f0-9]{64}$/D', $resumed['token'] ?? '' ), 'refresh issues a new opaque token for the authenticated checkout context' );
+$resumed_from_latest = Checkout::resume( new Request( 'POST', Config::checkout_origin(), array() ) );
+check( is_array( $resumed_from_latest ) && preg_match( '/^[a-f0-9]{64}$/D', $resumed_from_latest['token'] ?? '' ), 'refresh without a context parameter uses the authenticated latest checkout' );
+$old_token = Checkout::redeem( new Request( 'POST', Config::checkout_origin(), array( 'token' => $second_token ) ) );
+check( $old_token instanceof \WP_Error && 410 === $old_token->status, 'resuming invalidates the previously issued token' );
+$superseded_token = Checkout::redeem( new Request( 'POST', Config::checkout_origin(), array( 'token' => $resumed['token'] ) ) );
+check( $superseded_token instanceof \WP_Error && 410 === $superseded_token->status, 'repeated refresh invalidates the prior resume token' );
+$resumed_checkout = Checkout::redeem( new Request( 'POST', Config::checkout_origin(), array( 'token' => $resumed_from_latest['token'] ) ) );
+check( is_array( $resumed_checkout ) && 'cart_details_store' === $resumed_checkout['storage_key']
+	&& 1 === count( $resumed_checkout['cart']['products'] ), 'resumed token redeems the original authorized cart' );
+$resumed_again = Checkout::resume( new Request( 'POST', Config::checkout_origin(), array( 'context_id' => $second_context ) ) );
+check( is_array( $resumed_again ), 'checkout can resume after the first token was redeemed' );
+$context_after_resume = get_transient( $second_context );
+check( true === $context_after_resume['redeemed'], 'resuming preserves the redeemed payment context' );
+GHL_API::$payment_status = 'confirmed';
+$confirmed_resume = Checkout::resume( new Request( 'POST', Config::checkout_origin(), array( 'context_id' => $second_context ) ) );
+check( $confirmed_resume instanceof \WP_Error && 'oac_checkout_already_confirmed' === $confirmed_resume->code
+	&& 409 === $confirmed_resume->status, 'confirmed payment cannot reopen checkout' );
+GHL_API::$payment_status = 'pending';
+$stale_context = Checkout::issue( $cart_id, array( 'master' => 1549900 ), 1549900, 'student@example.org', 17 );
+$stale_parts = parse_url( $stale_context['redirect'] );
+parse_str( $stale_parts['query'] ?? '', $stale_query );
+set_transient( $cart_id, array( 'master' => 999 ), 3600 );
+$stale_resume = Checkout::resume( new Request( 'POST', Config::checkout_origin(), array( 'context_id' => $stale_query['oac_context'] ?? '' ) ) );
+check( $stale_resume instanceof \WP_Error && 409 === $stale_resume->status, 'changed cart cannot be resumed' );
+set_transient( $cart_id, array( 'master' => 1549900 ), 3600 );
+$stale_price_checkout = Checkout::issue( $cart_id, array( 'master' => 1549900 ), 1549900, 'student@example.org', 17 );
+$stale_price_parts = parse_url( $stale_price_checkout['redirect'] );
+parse_str( $stale_price_parts['query'] ?? '', $stale_price_query );
+Catalogue::$live['master']['amount_minor'] = 1540000;
+$stale_price_resume = Checkout::resume( new Request( 'POST', Config::checkout_origin(), array( 'context_id' => $stale_price_query['oac_context'] ?? '' ) ) );
+check( $stale_price_resume instanceof \WP_Error && 409 === $stale_price_resume->status, 'changed authoritative price cannot be resumed' );
+Catalogue::$live['master']['amount_minor'] = 1549900;
+$changed_checkout = Checkout::issue( $cart_id, array( 'master' => 1549900 ), 1549900, 'student@example.org', 17 );
+$changed_parts = parse_url( $changed_checkout['redirect'] );
+parse_str( $changed_parts['query'] ?? '', $changed_query );
 GHL_API::$state = 'owned';
-$second_token = explode( '#oac_checkout=', $second['redirect'] )[1];
-$changed = Checkout::redeem( new Request( 'POST', Config::checkout_origin(), array( 'token' => $second_token ) ) );
+$changed_resume = Checkout::resume( new Request( 'POST', Config::checkout_origin(), array( 'context_id' => $changed_query['oac_context'] ?? '' ) ) );
+check( $changed_resume instanceof \WP_Error && 409 === $changed_resume->status, 'changed access eligibility cannot be resumed' );
+$changed_token = substr( $changed_parts['fragment'] ?? '', strlen( 'oac_checkout=' ) );
+$changed = Checkout::redeem( new Request( 'POST', Config::checkout_origin(), array( 'token' => $changed_token ) ) );
 check( $changed instanceof \WP_Error && 409 === $changed->status, 'access change blocks redemption' );
 Catalogue::$live = array();
-check( 'stale' === Checkout::issue( 'oac_cart_' . str_repeat( 'a', 64 ), array( 'master' => 1549900 ), 1549900, 'student@example.org', 17 ), 'stale live catalogue rejected' );
+check( 'stale' === Checkout::issue( $cart_id, array( 'master' => 1549900 ), 1549900, 'student@example.org', 17 ), 'stale live catalogue rejected' );
 $context_id = 'oac_checkout_context_' . str_repeat( 'c', 32 );
 $context = array(
 	'id' => $context_id, 'user_id' => 17, 'email' => 'student@example.org', 'email_hash' => hash( 'sha256', 'student@example.org' ),
