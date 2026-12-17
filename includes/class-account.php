@@ -17,13 +17,16 @@ final class Account {
 	}
 
 	public static function cookie_expiration( int $seconds, int $user_id, bool $remember ): int {
-		return $remember ? self::SESSION_DAYS * 86400 : $seconds;
+		return $remember && self::customer( get_userdata( $user_id ) ) ? self::SESSION_DAYS * 86400 : $seconds;
 	}
 
-	public static function logout_cleanup(): void {
-		if ( is_user_logged_in() ) {
-			delete_user_meta( get_current_user_id(), 'oac_ghl_contact_id' );
-		}
+	public static function customer( $user ): bool {
+		$roles = (array) ( $user->roles ?? array() );
+		return ! empty( $user->ID ) && $roles && ! array_diff( $roles, array( self::ROLE, 'subscriber' ) ) && ! is_super_admin( $user->ID );
+	}
+
+	public static function logout_cleanup( $user_id ): void {
+		delete_transient( 'oac_account_state_' . (int) $user_id );
 	}
 
 	private static function origin(): bool {
@@ -39,12 +42,12 @@ final class Account {
 	public static function endpoint(): void {
 		nocache_headers();
 		header( 'Cache-Control: private, no-store' );
-		if ( ! self::origin() ) {
+		if ( 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) || ! self::origin() ) {
 			wp_send_json( array( 'status' => 403, 'error' => 'Authentication unavailable.' ), 403 );
 		}
 		$input = wp_unslash( $_POST );
 		$op = is_string( $input['op'] ?? null ) ? $input['op'] : '';
-		if ( 'send' !== $op && 'verify' !== $op && 'logout' !== $op && 'state' !== $op ) {
+		if ( 'send' !== $op && 'verify' !== $op && 'logout' !== $op && 'state' !== $op && 'profile' !== $op ) {
 			wp_send_json( array( 'status' => 400, 'error' => 'Invalid authentication request.' ), 400 );
 		}
 		if ( 'logout' === $op ) {
@@ -61,6 +64,21 @@ final class Account {
 			wp_send_json( array( 'status' => 403, 'error' => 'Authentication request expired.' ), 403 );
 		}
 
+		if ( 'profile' === $op ) {
+			$user = wp_get_current_user();
+			$name = is_string( $input['name'] ?? null ) ? trim( sanitize_text_field( $input['name'] ) ) : '';
+			if ( ! self::customer( $user ) || '' === $name || strlen( $name ) > 120 ) {
+				wp_send_json( array( 'error' => 'Enter a shorter name using a student account.' ), 400 );
+			}
+			$result = wp_update_user( array( 'ID' => $user->ID, 'first_name' => $name, 'display_name' => $name ) );
+			if ( is_wp_error( $result ) ) {
+				wp_send_json( array( 'error' => 'Your name could not be saved.' ), 503 );
+			}
+			wp_send_json( array( 'name' => $name ) );
+		}
+		if ( is_user_logged_in() ) {
+			wp_send_json( array( 'error' => 'You are already signed in. Reload this page.' ), 409 );
+		}
 		$email = is_string( $input['email'] ?? null ) ? strtolower( trim( $input['email'] ) ) : '';
 		if ( ! is_email( $email ) || strlen( $email ) > 254 ) {
 			wp_send_json( array( 'status' => 400, 'error' => 'Enter a valid email address.' ), 400 );
@@ -77,18 +95,17 @@ final class Account {
 		if ( ! Verification::verify_challenge( $email, $code ) ) {
 			wp_send_json( array( 'status' => 401, 'error' => 'Invalid or expired verification code.' ), 401 );
 		}
+		$resolved = GHL_API::resolve_contact( $email );
+		if ( 'ambiguous' === $resolved['status'] ) {
+			wp_send_json( array( 'error' => 'We could not confirm your student record. Please try again later or contact support.' ), 409 );
+		}
 		$user = get_user_by( 'email', $email );
 		$new_customer = false;
 		if ( $user ) {
-			$roles = (array) $user->roles;
-			if ( array_intersect( $roles, array( 'administrator', 'editor', 'author', 'contributor' ) )
-				|| ( $roles && ! in_array( self::ROLE, $roles, true ) && ! in_array( 'subscriber', $roles, true ) ) ) {
+			if ( ! self::customer( $user ) ) {
 				wp_send_json( array( 'status' => 403, 'error' => 'This email cannot be used for customer sign-in.' ), 403 );
 			}
 			$user_id = (int) $user->ID;
-			if ( ! in_array( self::ROLE, (array) $user->roles, true ) ) {
-				$user->set_role( self::ROLE );
-			}
 		} else {
 			$new_customer = true;
 			$base = sanitize_user( strstr( $email, '@', true ), true );
@@ -108,10 +125,6 @@ final class Account {
 			}
 		}
 
-		$resolved = GHL_API::resolve_contact( $email );
-		if ( 'ambiguous' === $resolved['status'] ) {
-			wp_send_json( array( 'status' => 409, 'error' => 'We could not uniquely confirm this email. Please contact support.' ), 409 );
-		}
 		if ( 'existing' === $resolved['status'] ) {
 			update_user_meta( $user_id, 'oac_ghl_contact_id', $resolved['id'] );
 		} else {
@@ -121,18 +134,7 @@ final class Account {
 		self::secure_login( $user_id );
 
 		delete_transient( 'oac_account_state_' . $user_id );
-		if ( 'existing' === $resolved['status'] ) {
-			$states = GHL_API::eligibility( $email, array_keys( Mappings::all() ) );
-		} else {
-			$states = array_fill_keys( array_keys( Mappings::all() ), 'eligible' );
-		}
-		$allowed = array();
-		foreach ( $states as $key => $state ) {
-			if ( in_array( $state, array( 'eligible', 'owned', 'review' ), true ) ) {
-				$allowed[ $key ] = $state;
-			}
-		}
-		set_transient( 'oac_account_state_' . $user_id, $allowed, 900 );
+		self::course_states( array_keys( Catalogue::storefront() ), true );
 		wp_send_json( self::state() );
 	}
 
@@ -147,9 +149,7 @@ final class Account {
 			return array( 'authenticated' => false, 'nonce' => wp_create_nonce( 'oac_account' ) );
 		}
 		$user = wp_get_current_user();
-		$roles = (array) $user->roles;
-		if ( array_diff( $roles, array( self::ROLE, 'subscriber' ) ) || ! in_array( self::ROLE, $roles, true ) ) {
-			wp_logout();
+		if ( ! self::customer( $user ) ) {
 			return array( 'authenticated' => false, 'nonce' => wp_create_nonce( 'oac_account' ) );
 		}
 		$first = trim( (string) get_user_meta( $user->ID, 'first_name', true ) );
@@ -181,19 +181,21 @@ final class Account {
 		return 'eligible';
 	}
 
-	public static function refresh_course_states( array $keys ): array {
-		if ( ! is_user_logged_in() ) {
+	public static function course_states( array $keys, bool $refresh = false ): array {
+		if ( ! $keys || ! is_user_logged_in() || ! Config::staging() ) {
 			return array();
 		}
 		$user = wp_get_current_user();
-		$email = sanitize_email( $user->user_email );
-		$contact = get_user_meta( $user->ID, 'oac_ghl_contact_id', true );
-		if ( ! is_string( $contact ) || '' === $contact ) {
-			return array_fill_keys( $keys, 'eligible' );
+		$cache = 'oac_account_state_' . $user->ID;
+		$stored = get_transient( $cache );
+		$stored = is_array( $stored ) ? $stored : array();
+		$needed = $refresh ? $keys : array_diff( $keys, array_keys( $stored ) );
+		if ( $needed ) {
+			$email = strtolower( sanitize_email( $user->user_email ) );
+			$states = GHL_API::eligibility( $email, array_values( $needed ) );
+			$stored = array_replace( $stored, array_fill_keys( $needed, 'review' ), $states );
+			set_transient( $cache, $stored, 900 );
 		}
-		$states = GHL_API::eligibility( $email, $keys );
-		set_transient( 'oac_account_state_' . $user->ID,
-			array_merge( (array) get_transient( 'oac_account_state_' . $user->ID ), $states ), 900 );
-		return $states;
+		return array_intersect_key( $stored, array_flip( $keys ) );
 	}
 }

@@ -1,12 +1,17 @@
 const fs = require('node:fs');
-const dir = 'dist/oac-commerce';
-if (fs.existsSync(dir)) throw Error('Move the previous dist/oac-commerce aside before packaging.');
+const dir = process.argv.includes('--versioned') ? 'dist/0.9.1/oac-commerce' : 'dist/oac-commerce';
+if (fs.existsSync(dir)) throw Error('The release directory already exists.');
 for (const file of [
 	'.htaccess',
 	'LICENSE-shadcn.txt',
 	'oac-commerce.php',
+	'includes/course-type.php',
+	'includes/class-course-pages.php',
+	'includes/class-account.php',
+	'includes/class-checkout.php',
 	'assets/cart.js',
 	'assets/cart.css',
+	'assets/ghl-checkout-bridge.js',
 	'build/index.js',
 	'build/index.css',
 	'build/index.asset.php',

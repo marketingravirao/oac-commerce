@@ -6,7 +6,7 @@ defined( 'ABSPATH' ) || exit;
 final class Catalogue_Admin {
 	private const MESSAGES = array(
 		'conflict'     => 'Concurrent change. Reload the page before retrying.',
-		'invalid'      => 'Check the key, name, payment IDs, LMS UUIDs and optional published course. Enabling requires a confirmed CRM value.',
+		'invalid'      => 'Check the key, name, payment IDs, LMS UUIDs and linked course page. Enabling requires a confirmed CRM value.',
 		'duplicate'    => 'A course key, payment ID, CRM value or linked post is already in use.',
 		'write_failed' => 'WordPress could not save these mappings.',
 		'saved'        => 'Mappings saved. Sync to load newly linked prices.',

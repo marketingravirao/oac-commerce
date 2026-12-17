@@ -6,7 +6,7 @@ defined( 'ABSPATH' ) || exit;
 final class Mappings {
 	public const LABELS = array(
 		'key'     => 'Stable course key',
-		'name'    => 'Display name',
+		'name'    => 'Fallback name',
 		'product' => 'Payment product ID',
 		'price'   => 'Payment price ID',
 		'lms'     => 'LMS product ID',
@@ -42,7 +42,7 @@ final class Mappings {
 		return $rows;
 	}
 
-	public static function valid( array $row ): bool {
+	public static function valid( array $row, bool $editing = false ): bool {
 		foreach ( self::LABELS as $key => $label ) {
 			if ( ! isset( $row[ $key ] ) || ! is_string( $row[ $key ] ) ) {
 				return false;
@@ -58,7 +58,7 @@ final class Mappings {
 			&& ( ( ! $row['enabled'] && '' === $row['enum'] ) || preg_match( '/^[a-zA-Z0-9_-]{1,100}$/D', $row['enum'] ) )
 			&& ( '' === $row['post'] || ( preg_match( '/^[1-9][0-9]*$/D', $row['post'] )
 				&& (string) (int) $row['post'] === $row['post'] && 'course' === get_post_type( (int) $row['post'] )
-				&& 'publish' === get_post_status( (int) $row['post'] ) ) );
+				&& in_array( get_post_status( (int) $row['post'] ), $editing ? array( 'publish', 'draft', 'pending', 'future', 'private' ) : array( 'publish' ), true ) ) );
 	}
 
 	public static function change( string $original, array $input, bool $remove = false ): string {
@@ -74,7 +74,7 @@ final class Mappings {
 		} else {
 			$row = array_intersect_key( $input, self::LABELS );
 			$row['enabled'] = '1' === ( $input['enabled'] ?? '' );
-			if ( ! self::valid( $row ) || ( '' !== $original && $original !== $row['key'] ) ) {
+			if ( ! self::valid( $row, true ) || ( '' !== $original && $original !== $row['key'] ) ) {
 				return 'invalid';
 			}
 			$row['name'] = sanitize_text_field( $row['name'] );

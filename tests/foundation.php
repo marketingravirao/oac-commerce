@@ -35,6 +35,7 @@ class Database {
 }
 $wpdb = new Database();
 function wp_cache_delete( $key, $group ) {}
+function post_type_exists( $type ) { return ! empty( $GLOBALS['course_pages'] ); }
 function is_admin() { return true; }
 function add_action( $hook, $callback ) { $GLOBALS['hooks'][ $hook ] = $callback; }
 function add_menu_page( ...$args ) { $GLOBALS['menus'][] = $args; }

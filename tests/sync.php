@@ -4,13 +4,14 @@ const VERSION = 'test';
 if ( 'cli' !== PHP_SAPI || defined( 'ABSPATH' ) ) exit( 1 );
 define( 'ABSPATH', __DIR__ );
 define( 'OAC_GHL_TOKEN', 'mock-only' );
-foreach ( array( 'config', 'enrolment', 'ghl-api', 'catalogue', 'operations', 'mappings', 'cart', 'verification' ) as $file ) {
+foreach ( array( 'config', 'enrolment', 'ghl-api', 'catalogue', 'operations', 'mappings', 'cart', 'verification', 'account' ) as $file ) {
 	require __DIR__ . '/../includes/class-' . $file . '.php';
 }
 function check( $pass, $label ) {
 	if ( ! $pass ) { fwrite( STDERR, 'FAIL '.$label."\n" ); exit( 1 ); }
 	++$GLOBALS['checks'];
 }
+function sanitize_text_field( $value ) { return trim( strip_tags( $value ) ); }
 function is_ssl() { return true; }
 function is_admin() { return false; }
 function wp_get_environment_type() { return 'staging'; }
@@ -27,11 +28,16 @@ function update_option( $k, $v, $autoload ) {
 }
 function get_transient( $k ) { return $GLOBALS['temp'][ $k ] ?? false; }
 function set_transient( $k, $v, $ttl ) { $GLOBALS['temp'][ $k ] = $v; return true; }
-function get_current_user_id() { return 0; }
+function is_user_logged_in() { return empty( $GLOBALS['guest'] ) && get_current_user_id() > 0; }
+function is_super_admin( $id ) { return false; }
+function wp_get_current_user() { return (object) array( 'ID' => get_current_user_id(), 'roles' => array( 'oac_customer' ), 'user_email' => 'test@example.org' ); }
+function get_user_meta( $id, $key, $single ) { return ''; }
+function sanitize_email( $email ) { return $email; }
+function get_current_user_id() { return 17; }
 function wp_salt( $x ) { return 'mock'; }
 function setcookie( $key, $value, $args ) { $_COOKIE[ $key ] = $value; return true; }
 function get_post_type( $post ) { return 'course'; }
-function get_post_status( $post ) { return 'publish'; }
+function get_post_status( $post ) { return $GLOBALS['statuses'][ $post ] ?? 'publish'; }
 function is_wp_error( $r ) { return false; }
 function wp_remote_retrieve_response_code( $r ) { return $r ? 200 : 503; }
 function wp_remote_retrieve_body( $r ) { return json_encode( $r ); }
@@ -39,6 +45,7 @@ function wp_safe_remote_get( $url, $args ) {
 	global $amount, $calls, $failure, $products, $prices;
 	++$calls;
 	$path = parse_url( $url, PHP_URL_PATH );
+	if ( '/contacts/lookup' === $path ) return array( 'contacts' => array() );
 	if ( '/products/' === $path ) return array( 'products' => $products, 'total' => 2 );
 	$pid = explode( '/', $path )[2];
 	if ( $failure && $pid === $products[1]['_id'] ) return false;
@@ -87,6 +94,7 @@ $old = $db[ $opt ];
 $count = $calls;
 check( 'INR 100.00' === Catalogue::course_price( '', 42 ) && $count === $calls, 'local course price after two days' );
 $read = array( 'op' => 'read' );
+$temp['oac_account_state_17'] = array( 'predictive' => 'eligible' );
 $empty = Cart::handle( $read );
 $_SERVER['HTTP_X_OAC_CSRF'] = $empty['csrf'];
 $cart = Cart::handle( array( 'op' => 'add', 'key' => 'predictive', 'revision' => $empty['revision'] ) );

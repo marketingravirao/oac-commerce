@@ -55,21 +55,21 @@ final class Cart {
 		$op = $input['op'] ?? '';
 		$key = $input['key'] ?? '';
 		$invalid = array( 'status' => 400, 'error' => 'Invalid cart request.' );
-		if ( ! in_array( $op, array( 'read', 'add', 'remove', 'accept', 'checkout' ), true )
+		if ( ! in_array( $op, array( 'read', 'summary', 'add', 'remove', 'accept', 'checkout' ), true )
 			|| array_diff( array_keys( $input ), array( 'action', 'op', 'key', 'revision', 'email', 'code' ) )
 			|| ! is_string( $key ) || ( in_array( $op, array( 'add', 'remove' ), true )
 				? ! preg_match( '/^[a-z][a-z0-9_-]{0,63}$/D', $key ) : '' !== $key ) ) {
 			return $invalid;
 		}
-		if ( in_array( $op, array( 'add', 'remove', 'accept', 'checkout' ), true ) && ! is_user_logged_in() ) {
-			return array( 'status' => 401, 'error' => 'Sign in to add courses or continue to checkout.' );
+		if ( 'checkout' === $op && ( ! is_user_logged_in() || ! Account::customer( wp_get_current_user() ) ) ) {
+			return array( 'status' => 401, 'error' => 'Please sign in again to continue to checkout.' );
 		}
 		$secret = wp_salt( 'auth' );
 		$cookie = $_COOKIE[ self::COOKIE ] ?? '';
 		$valid = is_string( $cookie ) && preg_match( '/^([0-9a-f]{64})\.([0-9]{10})\.([0-9a-f]{64})$/D', $cookie, $parts )
 			&& $parts[2] > time() && hash_equals( hash_hmac( 'sha256', $parts[1] . '.' . $parts[2], $secret ), $parts[3] );
 		if ( ! $valid ) {
-			if ( 'read' !== $op ) {
+			if ( ! in_array( $op, array( 'read', 'summary' ), true ) ) {
 				return $deny;
 			}
 			$expires = time() + self::TTL;
@@ -83,24 +83,40 @@ final class Cart {
 		} else {
 			$expires = (int) $parts[2];
 		}
-		$scope = $cookie . '|' . serialize( Config::ids() ) . '|' . get_current_user_id();
+		$browser = $cookie . '|' . serialize( Config::ids() ) . '|';
+		$scope = $browser . get_current_user_id();
 		$csrf = hash_hmac( 'sha256', 'csrf|' . $scope, $secret );
 		$token = $_SERVER['HTTP_X_OAC_CSRF'] ?? '';
-		if ( 'read' !== $op && ( ! is_string( $token ) || ! hash_equals( $csrf, $token ) ) ) {
+		if ( ! in_array( $op, array( 'read', 'summary' ), true ) && ( ! is_string( $token ) || ! hash_equals( $csrf, $token ) ) ) {
 			return $deny;
 		}
 
 		$courses = Catalogue::storefront();
-		$deadline = $expires;
 		$id = 'oac_cart_' . hash( 'sha256', $scope );
 		global $wpdb;
-		$lock = substr( $id, 0, 64 );
+		// Serialize guest transfer and cart edits in the same browser.
+		$lock = hash( 'sha256', $browser );
 		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s,0)', $lock ) ) ) {
 			return array( 'status' => 409, 'error' => 'Cart is busy. Reload to retry.' );
 		}
 		try {
 			$items = get_transient( $id );
 			$items = is_array( $items ) ? $items : array();
+			if ( is_user_logged_in() && in_array( $op, array( 'read', 'summary' ), true ) ) {
+				$guest = 'oac_cart_' . hash( 'sha256', $browser . '0' );
+				$pending = get_transient( $guest );
+				if ( is_array( $pending ) && $pending ) {
+					$merged = $items + $pending;
+					if ( $merged !== $items && ! set_transient( $id, $merged, max( 1, $expires - time() ) ) ) {
+						return array( 'status' => 503, 'error' => 'Your selections are saved. Reload to finish signing in.' );
+					}
+					$items = $merged;
+					delete_transient( $guest );
+				}
+			}
+			if ( 'summary' === $op ) {
+				return array( 'items' => $items, 'courses' => $courses );
+			}
 			$revision = self::revision( $items, $courses );
 			if ( 'read' !== $op && ( $input['revision'] ?? '' ) !== $revision ) {
 				return array( 'status' => 409, 'error' => 'Cart or prices changed. Reload to review.' );
@@ -139,14 +155,17 @@ final class Cart {
 			if ( is_user_logged_in() ) {
 				$user = wp_get_current_user();
 				$email = sanitize_email( $user->user_email );
-				$result = ! empty( $items ) && ! $changed && null !== $total
-					? Account::refresh_course_states( array_keys( $items ) )
-					: array();
+				$result = array();
+				if ( ! Account::customer( $user ) ) {
+					$result = array_fill_keys( array_keys( $items ), 'review' );
+				} elseif ( $items && ! $changed && null !== $total ) {
+					$result = Account::course_states( array_keys( $items ), 'checkout' === $op );
+				}
 				$student = array(
 					'verified' => true,
 					'email' => $email,
 					'courses' => $result,
-					'message' => '',
+					'message' => Account::customer( $user ) ? '' : 'staff',
 				);
 				if ( 'checkout' === $op ) {
 					$payable = array();
@@ -158,12 +177,16 @@ final class Cart {
 							$blocked = true;
 						}
 					}
-					if ( $blocked ) {
+					if ( $changed || null === $total ) {
+						$student['message'] = 'stale';
+					} elseif ( $blocked ) {
 						$student['message'] = 'review';
+					} elseif ( count( $payable ) !== count( $items ) ) {
+						$student['message'] = 'remove_owned';
 					} elseif ( ! $payable ) {
 						$student['message'] = 'nothing_payable';
 					} else {
-						$student['message'] = Verification::reserve_courses( $email, $payable ) ? 'reserved' : 'busy';
+						$student['message'] = Verification::reserve_courses( $email, $payable, $id ) ? 'reserved' : 'busy';
 					}
 				}
 			} else {

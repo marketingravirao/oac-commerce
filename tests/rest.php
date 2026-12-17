@@ -68,7 +68,7 @@ $request = new Request();
 Config::save( $ids );
 $previous = $options;
 call_user_func( $hooks['admin_menu'] );
-call_user_func( $hooks['rest_api_init'] );
+Rest::register();
 verify( $previous === $options && 4 === count( Mappings::all() ), 'upgrade preserves existing options' );
 verify( array( 'Overview', 'Courses', 'Settings', 'Diagnostics' ) === array_values( $submenus ), 'real pages only' );
 Admin::enqueue( 'dashboard' );
@@ -101,8 +101,8 @@ verify( status_is( send_request( 'PUT /settings', revision_body() + array( 'ids'
 verify( status_is( send_request( 'POST /connection', revision_body() + array( 'url' => 'other' ) ), 400 ), 'no URL override' );
 verify( status_is( send_request( 'POST /mappings', array() ), 400 ), 'revision required' );
 $request->query = array( 'search' => '<b>Course</b>' );
-verify( 'Course A (#42)' === send_request( 'GET /posts' )[0]['label'] && 'publish' === $search_args['post_status']
-	&& 'course' === $search_args['post_type'] && 'Course' === $search_args['s'], 'published course selector' );
+verify( 'Course A (#42)' === send_request( 'GET /posts' )[0]['label'] && in_array( 'draft', $search_args['post_status'], true ) && in_array( 'publish', $search_args['post_status'], true )
+	&& 'course' === $search_args['post_type'] && 'Course' === $search_args['s'], 'course selector includes drafts' );
 $request->query = array( 'search' => array() );
 verify( status_is( send_request( 'GET /posts' ), 400 ), 'bad search' );
 $request->query = array();
@@ -120,11 +120,11 @@ $create['revision'] = Operations::revision();
 verify( status_is( send_request( 'POST /mappings', $create ), 409 ), 'duplicate' );
 verify( status_is( send_request( 'PUT /mappings', $create, 'master' ), 400 ), 'immutable key' );
 $post_status = 'draft';
-verify( status_is( send_request( 'PUT /mappings', $create, 'example5' ), 400 ), 'post must remain published' );
+verify( 'saved' === send_request( 'PUT /mappings', $create, 'example5' )['result'] && ! isset( Catalogue::storefront()['example5'] ), 'draft mapping cannot be sold' );
 $post_status = 'publish';
 verify( 'refreshed' === send_request( 'POST /catalogue/refresh', revision_body() )['result'], 'explicit refresh' );
 $listing = send_request( 'GET /catalogue' );
-verify( 'Current' === $listing['status']['cache'] && 5 === count( $listing['rows'] ) && 'Course A (#42)' === $listing['rows'][4]['postTitle'], 'cached listing' );
+verify( 'Current' === $listing['status']['cache'] && 5 === count( $listing['rows'] ) && 'Course A (#42) · publish' === $listing['rows'][4]['postTitle'], 'cached listing' );
 $create['mapping']['enabled'] = false;
 verify( 'saved' === send_request( 'PUT /mappings', $create, 'example5' )['result'] && ! isset( Catalogue::read()['courses']['example5'] ), 'update applies locally' );
 verify( status_is( send_request( 'DELETE /mappings', revision_body(), 'example5' ), 400 ), 'confirm delete' );

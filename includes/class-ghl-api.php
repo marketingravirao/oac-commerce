@@ -95,7 +95,7 @@ final class GHL_API {
 			'active', 'isActive', 'isAvailable', 'enabled', 'deleted', 'isDeleted', 'archived',
 			'isArchived', 'deletedAt', 'archivedAt', 'status', 'trackInventory', 'availableQuantity',
 			'allowOutOfStockPurchases', 'type', 'currency', 'amount', 'variantOptionIds',
-			'product', 'productId', 'isDigitalProduct',
+			'product', 'productId', 'isDigitalProduct', 'description', 'image', 'compareAtPrice',
 		);
 		return (object) array_intersect_key( (array) $item, array_flip( $fields ) );
 	}

@@ -6,6 +6,7 @@
 		Math.floor(minor / 100).toLocaleString('en-IN') +
 		'.' +
 		String(minor % 100).padStart(2, '0');
+	const inlineAuth = document.querySelector('.oac-inline-auth');
 	let cart, busy = false;
 	let pendingPostAdd = 0;
 	function node(tag, text) {
@@ -26,13 +27,23 @@
 		return el;
 	}
 	function draw(root, feedback) {
+		if (inlineAuth && root.contains(inlineAuth)) {
+			inlineAuth.hidden = true;
+			root.before(inlineAuth);
+		}
 		const layout = part('div', 'layout'),
 			list = part('section', 'items'),
-			extras = part('section', 'extras'),
+			extras = part('details', 'extras'),
 			bag = part('aside', 'summary');
+		document.querySelectorAll('[data-oac-cart-count]').forEach((badge) => {
+			const count = Object.keys(cart.items).length;
+			badge.hidden = !count;
+			badge.textContent = String(count);
+		});
 		const keys = Object.keys(cart.items),
 			covers = JSON.parse(root.dataset.covers || '{}');
 		const status = part('p', 'feedback', feedback);
+		list.append(part('h2', 'heading', keys.length === 1 ? '1 course' : keys.length + ' courses'));
 		status.setAttribute('role', 'status');
 		status.tabIndex = -1;
 		list.setAttribute('aria-label', 'Selected courses');
@@ -53,8 +64,8 @@
 			details.append(node('h3', name));
 			const state = selected && cart.student?.courses?.[key];
 			const notes = {
-				owned: 'Already enrolled · Excluded from checkout',
-				review: 'Could not confirm enrolment · Excluded; remove or contact support',
+				owned: 'Already enrolled',
+				review: 'Enrolment needs review',
 			};
 			if (!course) details.append(part('p', 'warning', 'Unavailable · Refresh or remove'));
 			else if (cart.student?.verified && notes[state])
@@ -72,41 +83,21 @@
 			);
 			(selected ? list : extras).append(row);
 		}
-		if (!keys.length)
-			list.append(part('p', 'empty', 'Your cart is empty. Choose a course below to begin.'));
-		keys.forEach((key) => {
-			if (cart.student?.verified) line(key, true);
-		});
-		if (!cart.student?.verified && keys.length) {
-			keys.forEach((key) => line(key, true));
+		if (!keys.length) {
+			const empty = part('div', 'empty');
+			const browse = node('a', 'Browse courses →');
+			browse.href = '/our-courses/';
+			empty.append(node('h2', 'Your cart is empty'), browse);
+			root.replaceChildren(empty, status);
+			return;
 		}
+		keys.forEach((key) => line(key, true));
 		const available = Object.keys(cart.courses).filter((key) => !keys.includes(key));
 		if (available.length) {
-			extras.append(part('h2', 'more', keys.length ? 'Add another course' : 'Available courses'));
+			extras.append(part('summary', 'more', 'Add another course'));
 			available.forEach((key) => line(key, false));
-		} else if (!Object.keys(cart.courses).length && !keys.length) {
-			list.append(part('p', 'warning', 'Course prices are unavailable.'), button('Retry', 'read'));
 		}
 		bag.append(node('h2', 'Order summary'));
-		if (cart.student?.verified) {
-			for (const key of keys) {
-				const item = part('div', 'amount'),
-					course = cart.courses[key],
-					state = cart.student.courses?.[key];
-				item.append(
-					node('span', course?.name || key),
-					node('span', state === 'owned'
-						? 'Already owned'
-						: state === 'review'
-						? 'Review required · Excluded'
-						: course ? money(course.amount_minor) : 'Unavailable'),
-				);
-				bag.append(item);
-			}
-		} else if (keys.length) {
-			bag.append(node('p', keys.length + ' course' + (keys.length === 1 ? '' : 's') + ' selected'));
-		}
-		if (!keys.length) bag.append(node('p', 'No courses selected'));
 		if (cart.total_minor === null)
 			bag.append(
 				part('p', 'warning', 'Total unavailable. Refresh prices or remove unavailable courses.'),
@@ -114,10 +105,10 @@
 			);
 		else {
 			const total = part('div', 'total');
-			const payable = cart.student?.verified ? (cart.payable_total_minor || 0) : null;
+			const payable = cart.student?.verified && !cart.changed ? cart.payable_total_minor : cart.total_minor;
 			total.append(
-				node('strong', cart.changed ? 'Updated payable total' : cart.student?.verified ? 'Payable total' : 'Total'),
-				node('strong', null === payable ? 'Verify to continue' : 'INR ' + money(payable)),
+				node('strong', cart.changed ? 'Updated total' : 'Total'),
+				node('strong', null === payable ? 'Review cart' : money(payable)),
 			);
 			bag.append(total);
 			if (cart.changed)
@@ -127,60 +118,55 @@
 				);
 			else bag.append(studentPanel(cart.student || {}));
 		}
+		if (available.length) list.append(extras);
 		layout.append(list, bag);
 		root.replaceChildren(layout, status);
-		if (available.length) root.append(extras);
 	}
 	function studentPanel(student) {
 		const panel = node('section');
 		panel.className = 'oac-student';
 		const messages = {
+			staff: 'Sign out of your staff account and sign in with a student email to purchase.',
+			retry: 'Please try again in a moment.',
+			remove_owned: 'Remove courses you already own to continue.',
 			busy: 'Another session has reserved a course. Try again later.',
 			configuration: 'Checkout is not configured. Please contact support.',
 			stale: 'Course prices or availability changed. Review the cart and try again.',
 			review: 'One or more courses need a manual review.',
 			nothing_payable: 'All selected courses are already owned. There is nothing to pay.',
 		};
-		const notice = node('p', messages[student.message] || '');
+		const notice = node('p', messages[student.message] || (student.message ? 'Checkout could not start. Please try again or contact support.' : ''));
 		notice.setAttribute('role', 'status');
 		notice.className = 'oc-warning';
 		if (!student.verified) {
-			panel.append(part('p', 'eyebrow', 'Passwordless sign in'));
-			panel.append(node('h3', 'Sign in to continue'));
-			panel.append(node('p', 'Authentication protects course ownership, avoids duplicate purchases and keeps learning access in one account.'));
-			const login = node('a', 'Login or create account');
-			login.href = '/login/';
-			login.className = 'oc-primary';
-			panel.append(login);
-		} else {
-			panel.append(node('h3', 'Verified student'));
-			panel.append(part('p', 'success', student.email ? 'Signed in as ' + student.email : 'Email verified'));
-			if (['busy', 'retry', 'stale', 'configuration'].includes(student.message))
-				panel.append(notice);
-			const owned = student.courses
-				? Object.entries(student.courses).filter(([, state]) => state === 'owned')
-				: [];
-			if (owned.length)
-				panel.append(part('p', 'warning', 'Already enrolled: ' + owned.map(([key]) => cart.courses[key]?.name || key).join(', ') + '. These courses are excluded from your total.'));
-			const reviewed = student.courses
-				? Object.entries(student.courses).filter(([, state]) => state === 'review')
-				: [];
-			if (reviewed.length)
-				panel.append(part('p', 'warning', reviewed.map(([key]) => cart.courses[key]?.name || key).join(', ') + ' could not be confirmed and was excluded from the payable total. Remove it or contact support before checkout.'));
-			const blocked = student.courses && Object.values(student.courses).some((state) => state === 'review');
-			const payable = cart.payable_total_minor || 0;
-			if (cart.changed)
-				panel.append(node('p', 'Accept the updated prices before checkout.'));
-			else if (owned.length && !payable)
-				panel.append(node('p', 'You have no new courses to purchase.'));
-			else if (blocked)
-				panel.append(node('p', 'Remove blocked courses or contact support before checkout.'));
-			else {
-				const checkout = button('Proceed to Checkout', 'checkout');
-				checkout.className = 'oc-primary';
-				checkout.disabled = !payable;
-				panel.append(checkout);
+			if (inlineAuth) {
+				inlineAuth.hidden = false;
+				panel.append(inlineAuth);
+			} else {
+				const login = node('button', 'Sign in to continue');
+				login.type = 'button';
+				login.dataset.oacLoginOpen = '';
+				login.className = 'oc-primary';
+				if (!document.querySelector('#oac-auth-modal')) login.onclick = () => location.assign('/login/');
+				panel.append(login);
 			}
+			return panel;
+		}
+		const states = Object.values(student.courses || {});
+		const blocked = states.includes('review') || states.includes('owned');
+		if (student.message) panel.append(notice);
+		if (blocked) {
+			if (!student.message) panel.append(node('p', 'Remove the marked courses to continue.'));
+			const owned = states.includes('owned');
+			const help = node('a', owned ? 'My courses →' : 'Contact support →');
+			help.href = owned ? '/my-courses/' : '/contact/';
+			panel.append(help);
+		} else {
+			const checkout = button('Continue to payment', 'checkout');
+			checkout.className = 'oc-primary';
+			checkout.disabled = !cart.payable_total_minor;
+			if (student.email) panel.append(node('small', 'Use ' + student.email + ' at payment.'));
+			panel.append(checkout);
 		}
 		return panel;
 	}
@@ -248,17 +234,22 @@
 				}
 				return;
 			}
+			let feedback = ['add', 'remove', 'accept'].includes(op) ? 'Cart updated.' : '';
 			if (op === 'read') {
 				const postId = Number(new URLSearchParams(window.location.search).get('oac_post'));
 				if (postId) {
+					const url = new URL(window.location.href);
+					url.searchParams.delete('oac_post');
+					window.history.replaceState(null, '', url);
 					const key = Object.keys(cart.courses).find((courseKey) => cart.courses[courseKey].post === postId);
+					if (!key) feedback = 'This course is no longer available. No item was added.';
 					if (key && !Object.prototype.hasOwnProperty.call(cart.items, key)) {
 						pendingPostAdd = key;
 					}
 				}
 			}
 			roots.forEach((r) =>
-				draw(r, ['add', 'remove', 'accept'].includes(op) ? 'Cart updated.' : ''),
+				draw(r, feedback),
 			);
 		} catch {
 			roots.forEach((r) =>

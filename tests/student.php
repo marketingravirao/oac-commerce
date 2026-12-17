@@ -37,7 +37,7 @@ function wp_salt( $key ) { return 'fixture'; }
 function current_user_can( $cap ) { return false; }
 function get_transient( $key ) { return $GLOBALS['store'][ $key ] ?? false; }
 function set_transient( $key, $value, $ttl ) { $GLOBALS['store'][ $key ] = $value; return true; }
-function delete_transient( $key ) { unset( $GLOBALS['store'][ $key ] ); }
+function delete_transient( $key ) { unset( $GLOBALS['store'][ $key ] ); return true; }
 function is_email( $value ) { return filter_var( $value, FILTER_VALIDATE_EMAIL ); }
 function wp_mail( $email, $subject, $message ) {
 	preg_match( '/\d{6}/', $message, $m );
@@ -53,6 +53,14 @@ function wp_safe_remote_get( $url, $args ) {
 	$path = parse_url( $url, PHP_URL_PATH );
 	parse_str( parse_url( $url, PHP_URL_QUERY ) ?: '', $q );
 	if ( 'down' === $mode || 'v3' !== $args['headers']['Version'] ) return false;
+	if ( '/payments/orders' === $path ) {
+		if ( 'contact' !== $q['contactId'] || 'loc' !== $q['altId'] ) return false;
+		return array( 'totalCount' => 1, 'data' => array( array(
+			'contactId' => 'foreign' === $mode ? 'other' : 'contact', 'altId' => 'loc', 'altType' => 'location',
+			'_id' => 'abc12345678', 'createdAt' => '2026-10-01T22:00:00Z', 'amount' => 9999,
+			'currency' => 'INR', 'status' => 'completed', 'private' => 'sensitive',
+		) ) );
+	}
 	if ( '/contacts/lookup' === $path ) {
 		$c = array( 'locationId' => 'loc', 'email' => $email, 'id' => 'contact' );
 		return array( 'contacts' => 'new' === $mode ? array() : ( 'two' === $mode ? array( $c, $c ) : array( $c ) ) );
@@ -117,4 +125,15 @@ check( false === ( $changed['pending'] ?? true ) && 'email_changed' === $changed
 $before = $calls;
 check( ! empty( student( 'cart1', 'read' )['verified'] ) === false, 'changed email requires re-verification' );
 check( $before === $calls, 'change email performs no CRM lookup');
+$mode = 'ok';
+$orders = GHL_API::orders( $email, 1 );
+check( '2 Oct 2026' === $orders['rows'][0]['date'] && 'INR 9,999.00' === $orders['rows'][0]['total'], 'customer order date and amount' );
+check( ! str_contains( serialize( $orders ), 'sensitive' ), 'order fields restricted' );
+$mode = 'foreign';
+check( null === GHL_API::orders( $email, 1 ), 'foreign order rejected' );
+$mode = 'two';
+check( null === GHL_API::orders( $email, 1 ), 'ambiguous contact rejected' );
+check( 'sent' === Verification::send_challenge( 'otp@example.test' ), 'new customer code' );
+check( Verification::verify_challenge( 'otp@example.test', $GLOBALS['otp'] ), 'valid account code' );
+check( ! Verification::verify_challenge( 'otp@example.test', $GLOBALS['otp'] ), 'code cannot be reused' );
 echo "PASS: $checks targeted student checks\n";

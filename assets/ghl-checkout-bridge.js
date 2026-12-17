@@ -1,6 +1,13 @@
 (function () {
 	'use strict';
-	var email = window.sessionStorage.getItem('oac_verified_email');
+	var match = /^#oac_checkout=([a-f0-9]{64})$/.exec(window.location.hash);
+	var email = '';
+	try {
+		var saved = JSON.parse(window.sessionStorage.getItem('oac_checkout_contact') || 'null');
+		window.sessionStorage.removeItem('oac_verified_email');
+		window.sessionStorage.removeItem('oac_checkout_contact');
+		if (!match && saved && saved.path === location.pathname && saved.until > Date.now()) email = saved.email;
+	} catch (error) { /* A new handoff reports blocked storage below. */ }
 	if (email) {
 		var fillEmail = function () {
 			var fields = document.querySelectorAll('input[type="email"], input[name*="email" i], input[id*="email" i]');
@@ -14,10 +21,11 @@
 		};
 		fillEmail();
 		if (window.MutationObserver) {
-			new MutationObserver(fillEmail).observe(document.documentElement, { childList: true, subtree: true });
+			var observer = new MutationObserver(fillEmail);
+			observer.observe(document.documentElement, { childList: true, subtree: true });
+			setTimeout(function () { observer.disconnect(); }, 30000);
 		}
 	}
-	var match = /^#oac_checkout=([a-f0-9]{64})$/.exec(window.location.hash);
 	if (!match) return;
 	var token = match[1];
 	var endpoint = 'https://staging.onlineastrologyclasses.com/wp-json/oac-commerce/v1/checkout/redeem';
@@ -42,7 +50,7 @@
 			}
 			try {
 				window.localStorage.setItem(data.storage_key, JSON.stringify(data.cart));
-				if (data.email) window.sessionStorage.setItem('oac_verified_email', data.email);
+				if (data.email) window.sessionStorage.setItem('oac_checkout_contact', JSON.stringify({email:data.email, path:location.pathname, until:Date.now() + 60000}));
 				window.history.replaceState(null, '', window.location.pathname + window.location.search);
 				window.location.reload();
 			} catch (error) {
@@ -50,6 +58,10 @@
 			}
 		});
 	}).catch(function (error) {
-		box.textContent = error.message || 'Checkout could not be validated. Return to the OAC cart and try again.';
+		box.textContent = error.message || 'Checkout could not be validated.';
+		var back = document.createElement('a');
+		back.href = 'https://staging.onlineastrologyclasses.com/cart/';
+		back.textContent = ' Return to your cart';
+		box.appendChild(back);
 	});
 })();

@@ -1,0 +1,51 @@
+<?php
+// Render the theme's real course card and login dialog with local catalogue fixtures.
+namespace {
+	if ( PHP_SAPI !== 'cli' || defined( 'ABSPATH' ) ) exit( 1 );
+	ob_start();
+	require __DIR__ . '/course-pages.php';
+	ob_end_clean();
+	function add_action( ...$args ) {}
+	function add_filter( ...$args ) {}
+	function esc_html( $s ) { return htmlspecialchars( (string) $s, ENT_QUOTES ); }
+	function esc_attr( $s ) { return esc_html( $s ); }
+	function esc_url( $s ) { return esc_html( $s ); }
+	function __( $s ) { return $s; }
+	function esc_html__( $s ) { return esc_html( $s ); }
+	function esc_html_e( $s ) { echo esc_html( $s ); }
+	function esc_attr_e( $s ) { echo esc_attr( $s ); }
+	function get_field( $name, $id ) { return 'course_lesson_count' === $name ? '7 lessons' : ''; }
+	function get_the_title( $id ) { return oac_course_data( $id )['name']; }
+	function get_permalink( $id ) { return '/courses/test/'; }
+	function get_post_type_archive_link( $type ) { return '/our-courses/'; }
+	function wp_trim_words( $s, $length ) { return $s; }
+	function home_url( $path ) { return $path; }
+	function add_query_arg( $arg, $id, $url ) { return $url . '?' . $arg . '=' . $id; }
+	$theme = dirname( __DIR__, 2 ) . '/oac-theme/';
+	require $theme . 'inc/setup.php';
+	require $theme . 'inc/courses.php';
+	$products[0]['availableInStore'] = true;
+	$products[0]['name'] = 'Master of Astrology';
+	$amount = 15499;
+	\OAC\Commerce\Catalogue::read( true );
+	$args = array( 'courses' => array( (object) array( 'ID' => 42 ) ) );
+	foreach ( array( 'owned' => 'Continue Learning', 'review' => 'Enrollment under review', 'eligible' => 'oac_post=42' ) as $state => $label ) {
+		$temp['oac_account_state_17'] = array( 'predictive' => $state );
+		\OAC\Commerce\check( str_contains( oac_course_action( 42 ), $label ), $state );
+	}
+	if ( isset( $argv[1] ) ) {
+		function get_query_var( $key, $default ) { return $GLOBALS['argv'][1]; }
+		function get_header() {}
+		function get_footer() {}
+		function nocache_headers() {}
+		function is_user_logged_in() { return ! in_array( $GLOBALS['argv'][1], array( 'login', 'cart' ), true ); }
+		function wp_get_current_user() { return (object) array( 'ID' => 17, 'roles' => array( 'oac_customer' ), 'first_name' => 'Ananya', 'user_email' => 'student@example.test' ); }
+		function do_shortcode( $code ) { return '<section class="oac-cart" data-url="/ajax"></section>'; }
+		$temp['oac_account_state_17'] = array( 'predictive' => 'owned', 'professional' => 'eligible' );
+		require $theme . 'templates/template-account.php';
+		return;
+	}
+	$guest = true;
+	oac_account_auth_markup();
+	require $theme . 'template-parts/sections/home/courses.php';
+}

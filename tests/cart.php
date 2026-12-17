@@ -6,6 +6,11 @@ if ( 'cli' !== PHP_SAPI ) {
 }
 require __DIR__ . '/catalogue.php';
 function get_current_user_id() { return $GLOBALS['cart_user']; }
+function is_user_logged_in() { return get_current_user_id() > 0; }
+function is_super_admin( $id ) { return false; }
+function wp_get_current_user() { return (object) array( 'ID' => get_current_user_id(), 'roles' => array( 'oac_customer' ), 'user_email' => 'test@example.org' ); }
+function get_user_meta( $id, $key, $single ) { return ''; }
+function sanitize_email( $email ) { return $email; }
 function wp_salt( $key ) { return 'local-secret'; }
 function setcookie( $key, $value, $args ) {
 	verify( '__Host-oac_cart' === $key && $args['secure'] && $args['httponly'] && 'Lax' === $args['samesite'] && '/' === $args['path'], 'secure cookie' );
@@ -20,6 +25,10 @@ $checks = 0;
 Config::save( $ids );
 $failure = '';
 Catalogue::read( true );
+$catalogue_http = static function ( $url, $args ) {
+	verify( '/contacts/lookup' === parse_url( $url, PHP_URL_PATH ), 'verified mailbox lookup' );
+	return array( 200, '{"contacts":[]}' );
+};
 $stored = &$options[ Catalogue::option() ]['quotes'][ $master ][ $seeds['master']['price'] ];
 $admin = false;
 $cart_user = 0;
@@ -35,6 +44,17 @@ $environment = 'staging';
 $empty = Cart::handle( $read );
 verify( 0 === $empty['total_minor'] && 4 === count( $empty['courses'] ), 'empty guest and refill' );
 verify( ! isset( $empty['courses']['master']['product'] ) && 'blocked' === GHL_API::products(), 'public projection and private client' );
+$guest_cart = cart_call( $empty, 'add', 'master' );
+verify( 1500001 === $guest_cart['total_minor'], 'guest selection and total' );
+verify( 401 === cart_call( $guest_cart, 'checkout' )['status'], 'guest checkout requires verification' );
+$cart_user = 17;
+$claimed = Cart::handle( $read );
+verify( $guest_cart['items'] === $claimed['items'], 'transfer on login' );
+$cart_user = 0;
+verify( ! Cart::handle( $read )['items'], 'claimed cart private after logout' );
+$cart_user = 17;
+$empty = cart_call( $claimed, 'remove', 'master' );
+unset( $_SERVER['HTTP_X_OAC_CSRF'] );
 verify( 403 === Cart::handle( array( 'op' => 'add', 'key' => 'master' ) )['status'], 'missing csrf' );
 verify( 400 === Cart::handle( $read + array( 'price' => 1 ) )['status'], 'reject injected price' );
 verify( 400 === cart_call( $empty, 'add', 'unknown' )['status'], 'unknown key' );
@@ -50,7 +70,7 @@ verify( ! Cart::handle( $read )['items'] && 403 === cart_call( $two, 'remove', '
 $_COOKIE = $cookie;
 $cart_user = 42;
 verify( ! Cart::handle( $read )['items'], 'login boundary' );
-$cart_user = 0;
+$cart_user = 17;
 $stored['amount_minor'] = 1549900;
 $changed = Cart::handle( $read );
 verify( $changed['changed'] && 2549800 === $changed['total_minor'], 'price changed' );

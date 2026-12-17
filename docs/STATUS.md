@@ -1,5 +1,27 @@
 # OAC Commerce development status
 
+## Email-only customer flow · 0.9.1 with theme 1.3.1
+
+Email OTP remains the only customer sign-in method. Cart verification and the dedicated sign-in page use the same inline form. Adding a course keeps the visitor on the current page. My Account opens My Courses, with Orders and Profile in the same navigation. Local mobile and desktop checks used sample courses and mocked verification. This release makes no changes to the GHL checkout script.
+
+
+## Customer workflow · 0.9.0 with theme 1.3.0
+
+Visitors can add and remove courses without signing in. The cart uses the existing signed 24-hour browser cookie. On the first cart read after login, merge guest selections by course key into that browser's customer cart. Compare changed prices before accepting checkout. Require a student account and fresh enrolment checks at checkout and token redemption. Owned or unresolved items require explicit removal. WordPress profile edits affect the local display name only.
+
+The orders page reads the verified customer's GHL orders using payments/orders.readonly. It checks contact and location on every row. Order status comes from the provider and does not confirm payment or grant access. My Courses lists confirmed enrolments for current storefront courses, with the classroom link for the full learning history.
+
+Before staging acceptance, check email delivery and throttling, new and returning student access, guest cart transfer, sign-out, status changes, and a known order's date, amount and currency. Check the GHL code installed on the checkout page against assets/ghl-checkout-bridge.js. Updating WordPress does not install that external script. No production deployment or real payment was performed. Local PHP, account layout and cart browser fixtures do not exercise a running WordPress or GHL installation.
+
+
+## 17 December 2026 · Course integration · Local only
+
+Install the matching plugin and theme together on staging. In OAC Commerce → Courses, check existing post links and refresh the catalogue. Refresh also runs daily through WP-Cron. Only mapped products are synced. The four original payment IDs can reuse posts marked by the old importer. Duplicate markers, trashed pages and exact title lookalikes require explicit linking. Review and publish new drafts from the WordPress column. Enable purchasing only after confirming the CRM value, LMS mapping and current payment price. Empty mappings or unpublished pages produce no storefront cards. Existing local content, slugs and old ACF values remain stored. Disabled courses keep their pages with purchasing unavailable.
+
+Local tests use fixtures for GHL, WordPress, verification and cart responses. Check optional image, description and comparison price fields against staging data. Confirm the cart route, cache exclusions and real account states on staging. No live deployment, payment or enrolment test performed.
+
+## Earlier milestones
+
 **15 December 2026 · Phase 3 local cart milestone complete · Awaiting review**
 
 At discovery, read all 12 sections of `../../START.md` in the shared workspace. That brief sits outside both repositories. This review covered local files and Git metadata only. No code, deployment, remote API calls, payments, workflow changes or settings changes. No runtime tests performed.

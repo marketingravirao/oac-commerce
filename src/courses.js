@@ -22,7 +22,7 @@ import { __ } from '@wordpress/i18n';
 
 const fields = {
 	key: 'Stable course key',
-	name: 'Display name',
+	name: 'Fallback name',
 	product: 'GHL payment product ID',
 	price: 'GHL payment price ID',
 	lms: 'GHL LMS product ID',
@@ -81,7 +81,7 @@ function PostPicker({ value, title, onChange, request }) {
 	return (
 		<div>
 			<ComboboxControl
-				label="Published WordPress course (optional)"
+				label="Existing course page (leave blank to sync a draft)"
 				value={value || null}
 				options={choices}
 				onFilterValueChange={setQuery}
@@ -89,7 +89,7 @@ function PostPicker({ value, title, onChange, request }) {
 			/>
 			{state === 'loading' && <Spinner />}
 			{state === 'failed' && <p role="alert">Search failed. Try another search or reload.</p>}
-			{state === 'ready' && !options.length && <p role="status">No matching published courses.</p>}
+			{state === 'ready' && !options.length && <p role="status">No matching courses.</p>}
 		</div>
 	);
 }
@@ -223,7 +223,7 @@ export default function Courses({ data, busy, run, request, alert }) {
 		() =>
 			data.rows.filter(
 				(r) =>
-					[r.mapping.name, r.mapping.key, r.mapping.product, r.postTitle]
+					[r.productName, r.mapping.name, r.mapping.key, r.mapping.product, r.postTitle]
 						.join(' ')
 						.toLowerCase()
 						.includes(search.trim().toLowerCase()) &&
@@ -235,14 +235,14 @@ export default function Courses({ data, busy, run, request, alert }) {
 	const cols = [
 		[
 			'Course',
-			(r) => r.mapping.name,
+			(r) => r.productName || r.mapping.name,
 			(r) => (
 				<div className="line">
 					<span className="tile">
 						{r.thumbnail ? <img alt="" src={r.thumbnail} loading="lazy" /> : <BookOpen />}
 					</span>
 					<div>
-						<strong>{r.mapping.name}</strong>
+						<strong>{r.productName || r.mapping.name}</strong>
 						<small>{r.mapping.key}</small>
 					</div>
 				</div>
@@ -277,7 +277,7 @@ export default function Courses({ data, busy, run, request, alert }) {
 		[
 			'WordPress',
 			(r) => r.postTitle,
-			(r) => r.postTitle || (r.mapping.post ? 'Unavailable' : 'Not linked'),
+			(r) => r.editUrl ? <a href={r.editUrl}>{r.postTitle}</a> : r.postTitle || (r.mapping.post ? 'Unavailable' : 'Not linked'),
 		],
 		[
 			'Actions',

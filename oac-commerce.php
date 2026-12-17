@@ -2,9 +2,9 @@
 /**
  * Plugin Name: OAC Commerce
  * Description: Staging-only HighLevel connection and course catalogue for Online Astrology Classes.
- * Version: 0.7.0
+ * Version: 0.9.1
  * Requires at least: 6.3
- * Requires PHP: 7.4
+ * Requires PHP: 8.0
  * Text Domain: oac-commerce
  */
 
@@ -12,13 +12,15 @@ namespace OAC\Commerce;
 
 defined( 'ABSPATH' ) || exit;
 
-const VERSION = '0.7.0';
+const VERSION = '0.9.1';
 const PLUGIN_FILE = __FILE__;
 
-foreach ( array( 'config', 'enrolment', 'verification', 'ghl-api', 'mappings', 'catalogue', 'operations', 'rest', 'checkout', 'account', 'cart' ) as $module ) {
+require_once __DIR__ . '/includes/course-type.php';
+foreach ( array( 'course-pages', 'config', 'enrolment', 'verification', 'ghl-api', 'mappings', 'catalogue', 'operations', 'rest', 'checkout', 'account', 'cart' ) as $module ) {
 	require_once __DIR__ . '/includes/class-' . $module . '.php';
 }
 unset( $module );
+Course_Pages::register();
 add_action( 'rest_api_init', array( Rest::class, 'register' ) );
 
 add_action( 'plugins_loaded', array( Catalogue::class, 'register' ) );

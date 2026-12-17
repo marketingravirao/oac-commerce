@@ -39,7 +39,7 @@ final class Catalogue {
 	}
 
 	public static function course_price( $value, $post ) {
-		if ( is_admin() || ! Config::staging() || ! is_numeric( $post ) ) {
+		if ( ! Config::staging() || ! is_numeric( $post ) ) {
 			return $value;
 		}
 		foreach ( Mappings::all() as $key => $row ) {
@@ -116,16 +116,15 @@ final class Catalogue {
 		return self::$syncing;
 	}
 
-	public static function storefront(): array {
+	public static function storefront( ?string $only = null ): array {
 		if ( ! Config::staging() ) {
 			return array();
 		}
-		$data = self::snapshot( false );
+		$data = self::snapshot( false, $only );
 		$public = array();
 		foreach ( $data['courses'] ?? array() as $key => $course ) {
-			$row = Mappings::all()[ $key ] ?? array();
 			$public[ $key ] = array_intersect_key( $course, array_flip( array( 'key', 'name', 'amount_minor', 'currency' ) ) );
-			$public[ $key ]['post'] = (int) ( $row['post'] ?? 0 );
+			$public[ $key ]['post'] = (int) ( $course['post'] ?? 0 );
 		}
 		return $public;
 	}
@@ -163,15 +162,18 @@ final class Catalogue {
 			}
 			$out[ $key ] = array(
 				'product' => $row['product'], 'price' => $row['price'],
-				'name' => $row['name'], 'amount_minor' => $quote['amount_minor'],
+				'name' => sanitize_text_field( $product->name ), 'amount_minor' => $quote['amount_minor'],
 			);
 		}
 		return $out;
 	}
 
-	private static function snapshot( bool $refresh ): array {
+	private static function snapshot( bool $refresh, ?string $only = null ): array {
 		$ids = Config::ids();
 		$rows = Mappings::all();
+		if ( ! $refresh && null !== $only ) {
+			$rows = array_intersect_key( $rows, array( $only => true ) );
+		}
 		$option = self::option();
 		if ( ! $ids['location_id'] || ! $ids['store_id'] ) {
 			return array( 'error' => 'configuration' );
@@ -182,7 +184,7 @@ final class Catalogue {
 			if ( is_string( $products ) ) {
 				return array( 'error' => $products );
 			}
-			$next = array( 'quotes' => array() );
+			$next = array( 'quotes' => array(), 'products' => array() );
 			foreach ( $rows as $key => $row ) {
 				// Snapshot payment identities independently of current display and eligibility rules.
 				if ( ! preg_match( '/^[0-9a-f]{24}$/D', $row['product'] ?? '' )
@@ -200,6 +202,11 @@ final class Catalogue {
 					|| ! in_array( $product->productType ?? null, array( 'DIGITAL', 'digital' ), true ) ) {
 					continue;
 				}
+				$next['products'][ $row['product'] ] = array(
+					'name' => sanitize_text_field( $product->name ),
+					'description' => is_string( $product->description ?? null ) ? sanitize_textarea_field( $product->description ) : '',
+					'image' => is_string( $product->image ?? null ) && 0 === strpos( $product->image, 'https://' ) ? esc_url_raw( $product->image, array( 'https' ) ) : '',
+				);
 				// The dedicated endpoint can return prices even when hasPrices is false.
 				$prices = GHL_API::prices( $row['product'] );
 				if ( is_string( $prices ) ) {
@@ -212,6 +219,10 @@ final class Catalogue {
 				}
 				$quote = self::quote( $price, $row['product'], $ids['location_id'] );
 				if ( $quote ) {
+					$compare = self::minor( $price->compareAtPrice ?? null );
+					if ( $compare > $quote['amount_minor'] ) {
+						$quote['compare_minor'] = $compare;
+					}
 					$next['quotes'][ $row['product'] ][ $row['price'] ] = $quote;
 				}
 			}
@@ -221,6 +232,12 @@ final class Catalogue {
 				return array( 'error' => 'write_failed' );
 			}
 			$cache = $next;
+			if ( class_exists( Course_Pages::class ) && post_type_exists( 'course' ) ) {
+				$rows = Course_Pages::sync( $rows, $next['products'] );
+				if ( null === $rows ) {
+					return array( 'error' => 'write_failed' );
+				}
+			}
 		} elseif ( null === $cache ) {
 			// A still-live v2 transient may bridge the first scheduled synchronization.
 			$old = get_transient( 'oac_catalogue_v2' );
@@ -237,12 +254,16 @@ final class Catalogue {
 		$result = array( 'time' => $cache['time'], 'courses' => array(), 'preview' => array() );
 		foreach ( $rows as $key => $row ) {
 			$quote = $cache['quotes'][ $row['product'] ][ $row['price'] ] ?? null;
-			if ( ! self::valid_row( $row, $key ) || ! is_int( $quote['amount_minor'] ?? null )
+			if ( ! is_array( $row ) || ! Mappings::valid( $row, true ) || ! is_int( $quote['amount_minor'] ?? null )
 				|| $quote['amount_minor'] <= 0 || 'INR' !== ( $quote['currency'] ?? null ) ) {
 				continue;
 			}
 			$result['preview'][ $key ] = $quote;
-			if ( $row['enabled'] ) {
+			$name = $cache['products'][ $row['product'] ]['name'] ?? '';
+			if ( '' !== $name ) {
+				$row['name'] = $name;
+			}
+			if ( $row['enabled'] && self::valid_row( $row, $key ) ) {
 				$result['courses'][ $key ] = array_merge( $row, $quote );
 			}
 		}
@@ -250,6 +271,9 @@ final class Catalogue {
 	}
 
 	private static function valid_row( $row, $key ): bool {
+		if ( class_exists( Course_Pages::class ) && post_type_exists( 'course' ) && empty( $row['post'] ) ) {
+			return false;
+		}
 		return is_array( $row ) && ( $row['key'] ?? null ) === $key && Mappings::valid( $row );
 	}
 }

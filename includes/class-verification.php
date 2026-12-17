@@ -13,6 +13,19 @@ final class Verification {
 
 	public static function verify_challenge( string $email, string $code ): bool {
 		$session = 'oac_account_' . self::hash( strtolower( trim( $email ) ) );
+		global $wpdb;
+		$lock = hash( 'sha256', $session );
+		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s,0)', $lock ) ) ) {
+			return false;
+		}
+		try {
+			return self::consume_code( $session, $email, $code );
+		} finally {
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
+		}
+	}
+
+	private static function consume_code( string $session, string $email, string $code ): bool {
 		$state = get_transient( $session );
 		if ( ! is_array( $state ) || ( $state['until'] ?? 0 ) <= time()
 			|| ! isset( $state['digest'] ) || ( $state['attempts'] ?? 0 ) >= 5
@@ -20,13 +33,14 @@ final class Verification {
 			return false;
 		}
 		$state['attempts'] = (int) $state['attempts'] + 1;
-		set_transient( $session, $state, max( 1, $state['until'] - time() ) );
+		if ( ! set_transient( $session, $state, max( 1, $state['until'] - time() ) ) ) {
+			return false;
+		}
 		if ( ! preg_match( '/^\d{6}$/D', $code )
 			|| ! hash_equals( $state['digest'], self::hash( $session . $state['email'] . $code ) ) ) {
 			return false;
 		}
-		delete_transient( $session );
-		return true;
+		return (bool) delete_transient( $session );
 	}
 
 	private static function send( string $session, $input ): string {
@@ -108,8 +122,8 @@ final class Verification {
 		}
 	}
 
-	public static function reserve_courses( string $email, array $keys ): bool {
-		$session = 'oac_customer_' . self::hash( Config::ids()['location_id'] . '|' . $email );
+	public static function reserve_courses( string $email, array $keys, string $cart ): bool {
+		$session = 'oac_customer_' . self::hash( $cart );
 		return self::reserve( $email, $session, $keys );
 	}
 

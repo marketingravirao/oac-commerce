@@ -122,6 +122,16 @@ final class Checkout {
 				|| ! is_array( $snapshot['products'] ?? null ) ) {
 				return new \WP_Error( 'oac_expired_checkout', 'Invalid or expired checkout.', array( 'status' => 410 ) );
 			}
+			$email = $snapshot['email'] ?? '';
+			if ( ! is_string( $email ) || '' === $email || ! hash_equals( $snapshot['identity'], Verification::hash_identity( $snapshot['location'], $email ) ) ) {
+				return new \WP_Error( 'oac_identity', 'Return to your cart and sign in again.', array( 'status' => 409 ) );
+			}
+			$states = GHL_API::eligibility( $email, $snapshot['keys'] );
+			foreach ( $snapshot['keys'] as $key ) {
+				if ( 'eligible' !== ( $states[ $key ] ?? null ) ) {
+					return new \WP_Error( 'oac_enrolment', 'Course access changed. Return to your cart for review.', array( 'status' => 409 ) );
+				}
+			}
 			$live = Catalogue::authoritative( $snapshot['keys'] );
 			if ( is_string( $live ) || count( $live ) !== count( $snapshot['keys'] ) ) {
 				return new \WP_Error( 'oac_stale_checkout', 'Cart prices or availability changed. Return to the OAC cart.', array( 'status' => 409 ) );

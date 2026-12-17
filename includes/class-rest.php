@@ -55,7 +55,7 @@ final class Rest {
 					return self::error( 'invalid', 400 );
 				}
 				$posts = get_posts( array(
-					'post_type' => 'course', 'post_status' => 'publish', 'posts_per_page' => 30,
+					'post_type' => 'course', 'post_status' => array( 'publish', 'draft', 'pending', 'future', 'private' ), 'posts_per_page' => 30,
 					's' => sanitize_text_field( $q ), 'orderby' => 'title', 'order' => 'ASC',
 				) );
 				return array_map( static function ( $post ) {
@@ -150,13 +150,15 @@ final class Rest {
 			$out['rows'] = array();
 			foreach ( $rows as $key => $row ) {
 				$post = $row['post'];
-				$title = $post && 'course' === get_post_type( (int) $post ) && 'publish' === get_post_status( (int) $post )
+				$title = $post && 'course' === get_post_type( (int) $post ) && in_array( get_post_status( (int) $post ), array( 'publish', 'draft', 'pending', 'future', 'private' ), true )
 					? wp_strip_all_tags( get_the_title( (int) $post ) ) . ' (#' . $post . ')' : '';
 				$image = $title && function_exists( 'get_the_post_thumbnail_url' ) ? get_the_post_thumbnail_url( (int) $post, 'thumbnail' ) : false;
 				$out['rows'][] = array(
 					'thumbnail' => $image && wp_parse_url( $image, PHP_URL_HOST ) === wp_parse_url( home_url(), PHP_URL_HOST ) ? esc_url_raw( $image, array( 'https' ) ) : null,
 					'mapping' => array_intersect_key( $row, Mappings::LABELS + array( 'enabled' => true ) ),
-					'postTitle' => $title, 'quote' => $data['preview'][ $key ] ?? null,
+					'editUrl' => $title && current_user_can( 'edit_post', (int) $post ) ? get_edit_post_link( (int) $post, 'raw' ) : null,
+					'productName' => get_option( Catalogue::option(), array() )['products'][ $row['product'] ]['name'] ?? '',
+					'postTitle' => $title ? $title . ' · ' . get_post_status( (int) $post ) : '', 'quote' => $data['preview'][ $key ] ?? null,
 					'eligible' => isset( $data['courses'][ $key ] ),
 				);
 			}

@@ -197,4 +197,47 @@ trait Enrolment {
 			return array( 'status' => 'ambiguous' );
 		}
 	}
+	// Return only customer-facing fields after checking every row against the verified mailbox.
+	public static function orders( string $email, int $page ): ?array {
+		$contact = self::resolve_contact( strtolower( trim( $email ) ) );
+		if ( 'new' === $contact['status'] ) {
+			return array( 'rows' => array(), 'more' => false );
+		}
+		if ( 'existing' !== $contact['status'] || $page < 1 || $page > 1000 ) {
+			return null;
+		}
+		$location = Config::ids()['location_id'];
+		try {
+			$response = self::student_get( '/payments/orders', array(
+				'altId' => $location, 'altType' => 'location', 'contactId' => $contact['id'],
+				'limit' => 10, 'offset' => 10 * ( $page - 1 ),
+			) );
+			if ( ! is_array( $response->data ?? null ) || ! is_int( $response->totalCount ?? null )
+				|| count( $response->data ) > 10 || $response->totalCount < count( $response->data ) ) {
+				return null;
+			}
+			$rows = array();
+			foreach ( $response->data as $order ) {
+				if ( ( $order->contactId ?? '' ) !== $contact['id'] || ( $order->altId ?? '' ) !== $location
+					|| 'location' !== ( $order->altType ?? '' ) || ( $order->locationId ?? $location ) !== $location
+					|| ! preg_match( '/^[a-zA-Z0-9_-]{6,80}$/D', $order->_id ?? '' )
+					|| ! preg_match( '/^\d{4}-\d\d-\d\dT/', $order->createdAt ?? '' )
+					|| ! preg_match( '/^[a-zA-Z_ -]{1,32}$/D', $order->status ?? '' ) ) {
+					return null;
+				}
+				$amount = $order->amount ?? null;
+				$currency = $order->currency ?? '';
+				$rows[] = array(
+					'reference' => substr( $order->_id, -8 ),
+					'date' => ( new \DateTimeImmutable( $order->createdAt ) )->setTimezone( new \DateTimeZone( 'Asia/Kolkata' ) )->format( 'j M Y' ),
+					'status' => ucfirst( str_replace( '_', ' ', strtolower( $order->status ) ) ),
+					'total' => ( is_int( $amount ) || is_float( $amount ) ) && preg_match( '/^[A-Z]{3}$/D', $currency )
+						? $currency . ' ' . number_format( $amount, 2 ) : '—',
+				);
+			}
+			return array( 'rows' => $rows, 'more' => 10 * $page < $response->totalCount );
+		} catch ( \Throwable $e ) {
+			return null;
+		}
+	}
 }

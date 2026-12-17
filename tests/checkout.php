@@ -15,6 +15,10 @@ class Config {
 	public static function checkout_origin() { return 'https://' . parse_url( self::$checkout_url, PHP_URL_HOST ); }
 	public static function ids() { return array( 'location_id' => 'loc', 'store_id' => 'store' ); }
 }
+class GHL_API {
+	public static $state = 'eligible';
+	public static function eligibility( $email, $keys ) { return array_fill_keys( $keys, self::$state ); }
+}
 class Verification {
 	public static function identity_hash( $cart ) { return str_repeat('a', 64); }
 	public static function hash_identity( $location, $email ) { return str_repeat('a', 64); }
@@ -77,6 +81,11 @@ Config::$checkout_url = 'https://store.onlineastrologyclasses.com/checkout';
 check( Checkout::permission( new Request( 'POST', 'https://store.onlineastrologyclasses.com' ) ), 'published store origin allowed' );
 check( ! Checkout::permission( new Request( 'POST', 'https://app.onlineastrologyclasses.com' ) ), 'preview origin denied when store URL active' );
 check( ! Checkout::permission( new Request( 'POST', '' ) ), 'missing origin denied' );
+$second = Checkout::issue( 'cart-id', array( 'master' => 1549900 ), 1549900, 'student@example.org' );
+GHL_API::$state = 'owned';
+$second_token = explode( '#oac_checkout=', $second['redirect'] )[1];
+$changed = Checkout::redeem( new Request( 'POST', Config::checkout_origin(), array( 'token' => $second_token ) ) );
+check( $changed instanceof \WP_Error && 409 === $changed->status, 'access change blocks redemption' );
 Catalogue::$live = array();
 check( 'stale' === Checkout::issue( 'cart-id', array( 'master' => 1549900 ), 1549900 ), 'stale live catalogue rejected' );
 echo "PASS: $checks checkout bridge security checks.\n";
