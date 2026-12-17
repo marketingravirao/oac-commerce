@@ -20,6 +20,9 @@ import {
 	Server,
 	Store,
 	ArrowUpRight,
+	RefreshCw,
+	Trash2,
+	Copy,
 } from 'lucide-react';
 
 const routes = {
@@ -90,6 +93,29 @@ function Env({ s }) {
 		</Card>
 	);
 }
+function DiagnosticEntries({ entries, onCopy, copyValues = false }) {
+	const rows = Object.entries(entries || {});
+	if (!rows.length) return <small>No recognised values.</small>;
+	return (
+		<div className="diagnostic-entries">
+			{rows.map(([path, value]) => (
+				<div className="diagnostic-entry" key={path}>
+					<code className="diagnostic-path">{path}</code>
+					<div className="diagnostic-value">
+						<code>{String(value)}</code>
+						{copyValues && (
+							<Button
+								aria-label={'Copy value for ' + path}
+								title="Copy value"
+								onClick={() => onCopy(String(value))}
+							><Copy aria-hidden="true" /></Button>
+						)}
+					</div>
+				</div>
+			))}
+		</div>
+	);
+}
 function PaymentWebhook({ hook, busy, run, refresh }) {
 	const [selected, select] = useState('');
 	const [loading, setLoading] = useState(false);
@@ -135,6 +161,8 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 					Latest 10 accepted deliveries · 24-hour retention ·
 					{hook.processing_enabled ? ' staging test enrolment processing enabled' : ' diagnostics only; no GHL writes'}
 				</small>
+			</Card>
+			<div className="payment-diagnostics">
 				{hook.jobs?.length > 0 && (
 					<div className="enrolment-jobs">
 						<h3>Enrolment processing</h3>
@@ -183,34 +211,50 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 						)}
 					</Card>
 				)}
-				<div className="line">
-					<Button disabled={busy || loading} onClick={reload}>{loading ? 'Refreshing…' : 'Refresh'}</Button>
-					{hook.last && (confirming ? (
+				<div className="diagnostic-toolbar diagnostic-actions" role="group" aria-label="Webhook diagnostic actions">
+					<Button disabled={busy || loading} onClick={reload}>
+						<RefreshCw aria-hidden="true" />{loading ? 'Refreshing…' : 'Refresh'}
+					</Button>
+					{hook.events.length > 0 && (confirming ? (
 						<>
-							<Button isDestructive disabled={busy || loading} onClick={async () => {
+							<Button variant="danger-outline" disabled={busy || loading} onClick={async () => {
 								if (await run('diagnostics/payment/clear', 'POST', {}, 'Webhook diagnostics cleared.')) confirm(false);
-							}}>Confirm clear</Button>
-							<Button disabled={busy} onClick={() => confirm(false)}>Cancel</Button>
+							}}><Trash2 aria-hidden="true" />Confirm clear</Button>
+							<Button disabled={busy || loading} onClick={() => confirm(false)}>Cancel</Button>
 						</>
-					) : <Button disabled={busy || loading} onClick={() => confirm(true)}>Clear events</Button>)}
+					) : (
+						<Button variant="danger-outline" disabled={busy || loading} onClick={() => confirm(true)}>
+							<Trash2 aria-hidden="true" />Clear events
+						</Button>
+					))}
 				</div>
 				{event && (
 					<>
-						<div className="line">
+						<div className="diagnostic-toolbar diagnostic-event-toolbar">
 							<select aria-label="Recent webhook events" value={event.id} onChange={(e) => select(e.target.value)}>
 								{hook.events.map((item) => <option key={item.id} value={item.id}>{date(item.at)} · {item.id.slice(0, 8)}</option>)}
 							</select>
-							<Button onClick={() => copy(json)}>Copy sanitized JSON</Button>
+							<Button onClick={() => copy(json)}><Copy aria-hidden="true" />Copy sanitized JSON</Button>
 						</div>
-						<strong>Payment identifiers</strong>
-						{Object.keys(event.identifiers).length ? <Facts items={event.identifiers} /> : <small>No recognised identifiers.</small>}
-						<details>
-							<summary>Sanitized structure and metadata</summary>
-							<pre tabIndex={0}>{json}</pre>
-						</details>
+						<Card title="Payment identifiers" icon={KeyRound}>
+							<p className="diagnostic-description">Identifiers recognised in this payment event.</p>
+							<DiagnosticEntries entries={event.identifiers} onCopy={copy} copyValues />
+						</Card>
+						<Card title="Payment metadata" icon={Database}>
+							<p className="diagnostic-description">Sanitized payment details captured from the webhook.</p>
+							<DiagnosticEntries entries={event.metadata} onCopy={copy} />
+						</Card>
+						<Card title="Payload structure" icon={Activity}>
+							<p className="diagnostic-description">Field paths and value types in the sanitized event.</p>
+							<DiagnosticEntries entries={event.structure} onCopy={copy} />
+							<details className="sanitized-json">
+								<summary>View sanitized JSON</summary>
+								<pre tabIndex={0}>{json}</pre>
+							</details>
+						</Card>
 					</>
 				)}
-			</Card>
+			</div>
 		</div>
 	);
 }

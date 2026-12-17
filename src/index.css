@@ -422,9 +422,35 @@
 	}
 }
 
-#oac-admin .payment-hook { margin-top: 18px; }
+#oac-admin .payment-hook { margin-top: 18px; display: grid; gap: 16px; }
 #oac-admin .payment-hook .line { flex-wrap: wrap; gap: 10px; }
 #oac-admin .payment-hook :is(code, dt, dd, select) { max-width: 100%; overflow-wrap: anywhere; }
+#oac-admin .payment-diagnostics { display: grid; gap: 16px; min-width: 0; }
+#oac-admin .payment-diagnostics .enrolment-jobs { display: grid; gap: 12px; }
+#oac-admin .payment-diagnostics h3 { margin: 0; font-size: 16px; font-weight: 620; }
+#oac-admin .diagnostic-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
+#oac-admin .diagnostic-toolbar .btn { flex: 0 0 auto; }
+#oac-admin .diagnostic-event-toolbar select { flex: 1 1 280px; width: min(100%, 440px); min-width: 0; }
+#oac-admin .btn.danger-outline { color: #a31f31; border-color: #d78a94; background: #fff; }
+#oac-admin .btn.danger-outline:hover { color: #861a29; border-color: #b94b5a; background: #fff5f6; }
+#oac-admin .diagnostic-description { color: var(--muted); font-size: 13px; margin: -7px 0 14px; }
+#oac-admin .diagnostic-entries { display: grid; min-width: 0; }
+#oac-admin .diagnostic-entry {
+	display: grid;
+	grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+	align-items: center;
+	gap: 12px;
+	padding: 8px 0;
+	border-bottom: 1px solid #eef1f6;
+	min-width: 0;
+}
+#oac-admin .diagnostic-entry:last-child { border-bottom: 0; }
+#oac-admin .diagnostic-path { color: var(--muted); }
+#oac-admin .diagnostic-value { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+#oac-admin .diagnostic-value code { overflow-wrap: anywhere; }
+#oac-admin .diagnostic-value .btn { min-height: 30px; padding: 4px 7px; flex: 0 0 auto; }
+#oac-admin .diagnostic-value .btn svg { width: 14px; height: 14px; }
+#oac-admin .sanitized-json { margin-top: 14px; }
 #oac-admin .payment-hook pre {
 	max-height: 290px;
 	overflow: auto;
@@ -435,5 +461,11 @@
 	border: 1px solid var(--edge);
 	border-radius: 8px;
 }
-#oac-admin .enrolment-jobs { display: grid; gap: 12px; }
 #oac-admin .enrolment-item { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--edge); }
+@media (max-width: 600px) {
+	#oac-admin .payment-hook > .cardBox,
+	#oac-admin .payment-diagnostics > .cardBox { padding: 16px; }
+	#oac-admin .diagnostic-entry { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+	#oac-admin .diagnostic-toolbar > * { max-width: 100%; }
+	#oac-admin .diagnostic-event-toolbar select { flex-basis: 100%; width: 100%; }
+}
