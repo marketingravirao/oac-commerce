@@ -48,6 +48,7 @@ function wp_enqueue_script( ...$args ) { $GLOBALS['scripts'][] = $args; }
 function wp_set_script_translations( ...$args ) {}
 function wp_add_inline_script( $name, $inline ) { $GLOBALS['inline'] = $inline; }
 function wp_json_encode( $value ) { return json_encode( $value ); }
+function wp_next_scheduled( $hook, $args = array() ) { return false; }
 function rest_url( $path ) { return 'https://' . Config::HOST . '/wp-json/' . $path; }
 function admin_url( $path ) { return '/wp-admin/' . $path; }
 function plugin_dir_url( $file ) { return '/plugin/'; }
@@ -144,6 +145,9 @@ $catalogue_http = static function () use ( $credential ) { return array( 401, $c
 verify( status_is( send_request( 'POST /connection', revision_body() ), 502 ), 'upstream auth failure' );
 $diag = send_request( 'GET /diagnostics' );
 verify( $diag['status']['connection']['lastSuccess'] && ! $diag['status']['connection']['success'], 'retain verification time on failure' );
+verify( false === $diag['paymentWebhook']['processing_health']['cli_execution_eligible']
+	&& 'enrolment_disabled' === $diag['paymentWebhook']['processing_health']['blocked_reason'],
+	'diagnostics explain disabled enrolment processing without secrets' );
 verify( false === strpos( serialize( array( $diag, $listing, $options, $inline ) ), $credential ), 'no token in responses, settings or inline script' );
 verify( 'saved' === send_request( 'PUT /settings', revision_body() + array( 'ids' => array( 'location_id' => 'Next', 'store_id' => 'Store' ) ) )['result']
 	&& null === send_request( 'GET /overview' )['status']['connection'], 'new location untested' );

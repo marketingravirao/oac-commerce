@@ -266,6 +266,7 @@ final class Payment_Webhook {
 			'enrolment_writes_enabled' => Config::enrolment_processing(),
 			'enrolment_gate' => Config::enrolment_processing() ? 'Staging test processing enabled' : 'Disabled: configure staging test processing and start boundary',
 			'jobs' => Enrolment_Processor::diagnostics(),
+			'processing_health' => Enrolment_Processor::processing_health(),
 			'reconciliation' => Enrolment_Processor::reconciliation_diagnostics(),
 			'last' => $last,
 			'events' => $events,

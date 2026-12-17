@@ -25,11 +25,76 @@ final class Config {
 	}
 
 	public static function enrolment_processing(): bool {
-		return self::staging()
-			&& defined( 'OAC_COMMERCE_ENROLMENT_ENABLED' ) && true === OAC_COMMERCE_ENROLMENT_ENABLED
+		return self::enrolment_execution_context() && self::enrolment_flags_enabled();
+	}
+
+	public static function enrolment_execution_context(): bool {
+		if ( 'cli' === PHP_SAPI ) {
+			return defined( 'WP_CLI' ) && true === WP_CLI && self::cli_staging_configuration_valid();
+		}
+		return self::staging();
+	}
+
+	public static function cli_enrolment_eligible(): bool {
+		return self::cli_staging_configuration_valid() && self::enrolment_flags_enabled();
+	}
+
+	public static function enrolment_block_reason(): ?string {
+		if ( 'staging' !== wp_get_environment_type() ) {
+			return 'environment_not_staging';
+		}
+		if ( ! self::valid_staging_urls() ) {
+			return 'staging_url_invalid';
+		}
+		if ( ! defined( 'OAC_COMMERCE_ENROLMENT_ENABLED' ) || true !== OAC_COMMERCE_ENROLMENT_ENABLED ) {
+			return 'enrolment_disabled';
+		}
+		if ( ! defined( 'OAC_COMMERCE_TEST_ENROLMENT_ENABLED' ) || true !== OAC_COMMERCE_TEST_ENROLMENT_ENABLED ) {
+			return 'test_enrolment_disabled';
+		}
+		if ( ! defined( 'OAC_COMMERCE_ENROLMENT_START_AT' ) || ! is_string( OAC_COMMERCE_ENROLMENT_START_AT ) ) {
+			return 'start_boundary_missing';
+		}
+		if ( ! self::valid_processing_start( OAC_COMMERCE_ENROLMENT_START_AT ) ) {
+			return 'start_boundary_invalid';
+		}
+		if ( 'cli' === PHP_SAPI && ( ! defined( 'WP_CLI' ) || true !== WP_CLI ) ) {
+			return 'wp_cli_required';
+		}
+		if ( 'cli' !== PHP_SAPI ) {
+			if ( ! is_ssl() ) {
+				return 'https_required';
+			}
+			$host = strtolower( $_SERVER['HTTP_HOST'] ?? '' );
+			if ( ! in_array( $host, array( self::HOST, self::HOST . ':443' ), true ) ) {
+				return 'staging_host_required';
+			}
+		}
+		return null;
+	}
+
+	private static function enrolment_flags_enabled(): bool {
+		return defined( 'OAC_COMMERCE_ENROLMENT_ENABLED' ) && true === OAC_COMMERCE_ENROLMENT_ENABLED
 			&& defined( 'OAC_COMMERCE_TEST_ENROLMENT_ENABLED' ) && true === OAC_COMMERCE_TEST_ENROLMENT_ENABLED
 			&& defined( 'OAC_COMMERCE_ENROLMENT_START_AT' ) && is_string( OAC_COMMERCE_ENROLMENT_START_AT )
 			&& self::valid_processing_start( OAC_COMMERCE_ENROLMENT_START_AT );
+	}
+
+	private static function cli_staging_configuration_valid(): bool {
+		return 'staging' === wp_get_environment_type() && self::valid_staging_urls();
+	}
+
+	private static function valid_staging_urls(): bool {
+		foreach ( array( 'home', 'siteurl' ) as $key ) {
+			$url = wp_parse_url( (string) get_option( $key ) );
+			if ( ! is_array( $url ) || 'https' !== ( $url['scheme'] ?? '' )
+				|| self::HOST !== strtolower( $url['host'] ?? '' )
+				|| 443 !== ( $url['port'] ?? 443 )
+				|| isset( $url['user'] ) || isset( $url['pass'] ) ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private static function valid_processing_start( string $value ): bool {
@@ -89,17 +154,7 @@ final class Config {
 		if ( ! in_array( $host, array( self::HOST, self::HOST . ':443' ), true ) ) {
 			return false;
 		}
-
-		foreach ( array( 'home', 'siteurl' ) as $key ) {
-			$url = wp_parse_url( (string) get_option( $key ) );
-			if ( 'https' !== ( $url['scheme'] ?? '' )
-				|| self::HOST !== strtolower( $url['host'] ?? '' )
-				|| 443 !== ( $url['port'] ?? 443 )
-				|| isset( $url['user'] ) || isset( $url['pass'] ) ) {
-				return false;
-			}
-		}
-		return true;
+		return self::valid_staging_urls();
 	}
 
 	private static function valid( array $ids ): bool {

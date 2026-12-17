@@ -8,18 +8,39 @@ final class Enrolment_Processor {
 	private const INDEX = 'oac_enrolment_job_index';
 	private const WORKER = 'oac_process_payment_order';
 	private const RECONCILE = 'oac_reconcile_payment_orders';
+	private const RECOVER = 'oac_recover_enrolment_queue';
+	private const HEALTH = 'oac_enrolment_processing_health';
+	private const WORKER_HEALTH = 'oac_enrolment_worker_health';
 	private const ASSOCIATION = '6b1d021f3e74c65a9f0c16a8';
 	private const OBJECT = 'custom_objects.course_enrolments';
 	private const MAX_ATTEMPTS = 5;
+	private const RECOVERY_SCAN_LIMIT = 100;
+	private const RECOVERY_BATCH_LIMIT = 10;
 
 	public static function register(): void {
+		add_filter( 'cron_schedules', array( self::class, 'cron_schedules' ) );
 		add_action( self::WORKER, array( self::class, 'process' ) );
 		add_action( self::RECONCILE, array( self::class, 'reconcile' ) );
-		if ( Config::enrolment_processing() && ! wp_next_scheduled( self::RECONCILE ) ) {
-			wp_schedule_event( time() + 300, 'hourly', self::RECONCILE );
-		} elseif ( ! Config::enrolment_processing() ) {
+		add_action( self::RECOVER, array( self::class, 'recover_queue' ) );
+		if ( Config::enrolment_processing() ) {
+			if ( ! wp_next_scheduled( self::RECONCILE ) ) {
+				wp_schedule_event( time() + 300, 'hourly', self::RECONCILE );
+			}
+			if ( ! wp_next_scheduled( self::RECOVER ) ) {
+				wp_schedule_event( time() + 60, 'oac_minutely', self::RECOVER );
+			}
+		} else {
 			wp_clear_scheduled_hook( self::RECONCILE );
+			wp_clear_scheduled_hook( self::RECOVER );
 		}
+	}
+
+	public static function cron_schedules( array $schedules ): array {
+		$schedules['oac_minutely'] = array(
+			'interval' => 60,
+			'display' => 'Once per minute',
+		);
+		return $schedules;
 	}
 
 	public static function extract( $payload ): array {
@@ -76,6 +97,27 @@ final class Enrolment_Processor {
 		return self::JOB_PREFIX . hash( 'sha256', $location . '|' . $order );
 	}
 
+	private static function schedule_worker( string $key, int $when ): bool {
+		if ( false !== wp_next_scheduled( self::WORKER, array( $key ) ) ) {
+			return true;
+		}
+		$result = wp_schedule_single_event( $when, self::WORKER, array( $key ) );
+		return ( false !== $result && ! is_wp_error( $result ) )
+			|| false !== wp_next_scheduled( self::WORKER, array( $key ) );
+	}
+
+	private static function schedule_job( string $key, array $job ): bool {
+		$status = $job['status'] ?? '';
+		if ( 'retry_wait' === $status ) {
+			$when = $job['next_retry_at'] ?? null;
+			return is_int( $when ) && $when > 0 && self::schedule_worker( $key, $when );
+		}
+		if ( in_array( $status, array( 'queued', 'processing' ), true ) ) {
+			return self::schedule_worker( $key, time() + 5 );
+		}
+		return false;
+	}
+
 	private static function lock( string $name, int $wait = 0 ): bool {
 		global $wpdb;
 		$lock = 'oac_enr_' . substr( hash( 'sha256', $wpdb->options . '|' . $name ), 0, 40 );
@@ -113,8 +155,8 @@ final class Enrolment_Processor {
 					update_option( $key, $job, false );
 					return true;
 				}
-				if ( ! in_array( $job['status'], array( 'completed', 'quarantined', 'manual_review' ), true ) ) {
-					wp_schedule_single_event( time() + 5, self::WORKER, array( $key ) );
+				if ( ! in_array( $job['status'], array( 'completed', 'quarantined', 'failed', 'manual_review' ), true ) ) {
+					self::schedule_job( $key, $job );
 				}
 				return true;
 			}
@@ -132,8 +174,8 @@ final class Enrolment_Processor {
 			}
 			$index = (array) get_option( self::INDEX, array() );
 			array_unshift( $index, $key );
-			update_option( self::INDEX, array_slice( array_values( array_unique( $index ) ), 0, 50 ), false );
-			wp_schedule_single_event( time() + 5, self::WORKER, array( $key ) );
+			update_option( self::INDEX, array_values( array_unique( $index ) ), false );
+			self::schedule_worker( $key, time() + 5 );
 			return true;
 		} finally {
 			self::unlock( $lock_name );
@@ -185,7 +227,7 @@ final class Enrolment_Processor {
 			}
 			$index = (array) get_option( self::INDEX, array() );
 			array_unshift( $index, $key );
-			update_option( self::INDEX, array_slice( array_values( array_unique( $index ) ), 0, 50 ), false );
+			update_option( self::INDEX, array_values( array_unique( $index ) ), false );
 			return true;
 		} finally {
 			self::unlock( $lock_name );
@@ -513,6 +555,10 @@ final class Enrolment_Processor {
 	}
 
 	public static function process( string $key ): void {
+		if ( ! Config::enrolment_execution_context() ) {
+			return;
+		}
+		update_option( self::WORKER_HEALTH, array( 'last_worker_execution_at' => time() ), false );
 		if ( ! Config::enrolment_processing() || 0 !== strpos( $key, self::JOB_PREFIX ) ) {
 			return;
 		}
@@ -522,13 +568,40 @@ final class Enrolment_Processor {
 		}
 		$order_lock = 'order_' . $job_hash;
 		if ( ! self::lock( $order_lock, 0 ) ) {
-			wp_schedule_single_event( time() + 30, self::WORKER, array( $key ) );
+			self::schedule_worker( $key, time() + 30 );
 			return;
 		}
 		try {
 			wp_cache_delete( $key, 'options' );
 			$job = get_option( $key, null );
-			if ( ! is_array( $job ) || in_array( $job['status'], array( 'completed', 'quarantined', 'manual_review' ), true ) ) {
+			if ( ! is_array( $job ) || in_array( $job['status'] ?? '', array( 'completed', 'quarantined', 'failed', 'manual_review' ), true ) ) {
+				return;
+			}
+			if ( 'retry_wait' === ( $job['status'] ?? '' ) ) {
+				$retry_at = $job['next_retry_at'] ?? null;
+				if ( ! is_int( $retry_at ) || $retry_at < 1 ) {
+					$job['status'] = 'manual_review';
+					$job['error'] = 'retry_timestamp_invalid';
+					self::save( $key, $job );
+					return;
+				}
+				if ( ( $job['attempts'] ?? 0 ) >= self::MAX_ATTEMPTS ) {
+					$job['status'] = 'failed';
+					$job['error'] = 'retry_limit_exhausted';
+					$job['next_retry_at'] = null;
+					self::save( $key, $job );
+					return;
+				}
+				if ( $retry_at > time() ) {
+					self::schedule_worker( $key, $retry_at );
+					return;
+				}
+			}
+			if ( 'processing' === ( $job['status'] ?? '' ) && ( $job['attempts'] ?? 0 ) >= self::MAX_ATTEMPTS ) {
+				$job['status'] = 'failed';
+				$job['error'] = 'worker_interrupted_max_attempts';
+				$job['next_retry_at'] = null;
+				self::save( $key, $job );
 				return;
 			}
 			if ( 'sending' === ( $job['notification'] ?? '' ) ) {
@@ -623,10 +696,123 @@ final class Enrolment_Processor {
 				return;
 			}
 			if ( 'retry_wait' === $job['status'] ) {
-				wp_schedule_single_event( $job['next_retry_at'], self::WORKER, array( $key ) );
+				self::schedule_worker( $key, (int) $job['next_retry_at'] );
 			}
 		} finally {
 			self::unlock( $order_lock );
+		}
+	}
+
+	private static function recovery_keys( string $cursor ): array {
+		global $wpdb;
+		$pattern = $wpdb->esc_like( self::JOB_PREFIX ) . '%';
+		$query = $wpdb->prepare(
+			"SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s AND option_name > %s ORDER BY option_name ASC LIMIT %d",
+			$pattern,
+			$cursor,
+			self::RECOVERY_SCAN_LIMIT
+		);
+		$keys = $wpdb->get_col( $query );
+		if ( ! is_array( $keys ) ) {
+			throw new \RuntimeException( 'queue_recovery_query' );
+		}
+		return array_values( array_filter( $keys, static function ( $key ) {
+			return is_string( $key ) && preg_match( '/^oac_enrolment_job_[a-f0-9]{64}$/D', $key );
+		} ) );
+	}
+
+	public static function recover_queue(): void {
+		if ( ! Config::enrolment_processing() || ! self::lock( 'queue_recovery', 0 ) ) {
+			return;
+		}
+		$health = get_option( self::HEALTH, array() );
+		$health = is_array( $health ) ? $health : array();
+		$now = time();
+		try {
+			$cursor = is_string( $health['recovery_cursor'] ?? null ) ? $health['recovery_cursor'] : '';
+			$keys = self::recovery_keys( $cursor );
+			if ( ! $keys && '' !== $cursor ) {
+				$cursor = '';
+				$keys = self::recovery_keys( '' );
+			}
+			$index = (array) get_option( self::INDEX, array() );
+			$index = array_values( array_unique( array_merge( $index, $keys ) ) );
+			$scanned_to = $cursor;
+			$scheduled = 0;
+			$scan_complete = count( $keys ) < self::RECOVERY_SCAN_LIMIT;
+			foreach ( $keys as $key ) {
+				if ( $scheduled >= self::RECOVERY_BATCH_LIMIT ) {
+					$scan_complete = false;
+					break;
+				}
+				$scanned_to = $key;
+				$job = get_option( $key, null );
+				if ( ! is_array( $job ) || self::key(
+					(string) ( $job['location_id'] ?? '' ),
+					(string) ( $job['order_id'] ?? '' )
+				) !== $key || Config::ids()['location_id'] !== ( $job['location_id'] ?? null ) ) {
+					continue;
+				}
+				$status = $job['status'] ?? '';
+				$retry_at = $job['next_retry_at'] ?? null;
+				$eligible = in_array( $status, array( 'queued', 'processing' ), true )
+					|| ( 'retry_wait' === $status && is_int( $retry_at ) && $retry_at > 0 );
+				if ( ! $eligible || false !== wp_next_scheduled( self::WORKER, array( $key ) ) ) {
+					continue;
+				}
+				$order_lock = 'order_' . substr( $key, strlen( self::JOB_PREFIX ) );
+				if ( ! self::lock( $order_lock, 0 ) ) {
+					continue;
+				}
+				try {
+					wp_cache_delete( $key, 'options' );
+					$job = get_option( $key, null );
+					if ( ! is_array( $job )
+						|| self::key( (string) ( $job['location_id'] ?? '' ), (string) ( $job['order_id'] ?? '' ) ) !== $key
+						|| Config::ids()['location_id'] !== ( $job['location_id'] ?? null ) ) {
+						continue;
+					}
+					$status = $job['status'] ?? '';
+					$retry_at = $job['next_retry_at'] ?? null;
+					if ( false !== wp_next_scheduled( self::WORKER, array( $key ) ) ) {
+						continue;
+					}
+					if ( in_array( $status, array( 'processing', 'retry_wait' ), true )
+						&& ( $job['attempts'] ?? 0 ) >= self::MAX_ATTEMPTS ) {
+						$job['status'] = 'failed';
+						$job['error'] = 'processing' === $status ? 'worker_interrupted_max_attempts' : 'retry_limit_exhausted';
+						$job['next_retry_at'] = null;
+						self::save( $key, $job );
+						continue;
+					}
+					if ( 'retry_wait' === $status && ( ! is_int( $retry_at ) || $retry_at < 1 ) ) {
+						continue;
+					}
+					if ( ! in_array( $status, array( 'queued', 'processing', 'retry_wait' ), true ) ) {
+						continue;
+					}
+					$when = 'retry_wait' === $status ? $retry_at : time() + 5;
+					if ( ! self::schedule_worker( $key, $when ) ) {
+						throw new \RuntimeException( 'queue_recovery_schedule' );
+					}
+					++$scheduled;
+				} finally {
+					self::unlock( $order_lock );
+				}
+			}
+			$health['recovery_cursor'] = $scan_complete ? '' : $scanned_to;
+			$health['last_recovery_at'] = $now;
+			$health['last_successful_recovery_at'] = $now;
+			$health['last_recovery_error'] = null;
+			$health['recovered_event_count'] = $scheduled;
+			update_option( self::INDEX, $index, false );
+			update_option( self::HEALTH, $health, false );
+		} catch ( \Throwable $error ) {
+			$health['last_recovery_at'] = $now;
+			$health['last_recovery_error'] = self::safe_error( $error );
+			update_option( self::HEALTH, $health, false );
+		} finally {
+			self::unlock( 'queue_recovery' );
 		}
 	}
 
@@ -834,11 +1020,31 @@ final class Enrolment_Processor {
 			$job = get_option( $key, null );
 			if ( is_array( $job ) && hash_equals( $job_id, $job['id'] ?? '' ) && 'failed' === ( $job['status'] ?? '' )
 				&& ( $job['attempts'] ?? self::MAX_ATTEMPTS ) < self::MAX_ATTEMPTS + 1 ) {
-				$job['status'] = 'queued';
-				$job['error'] = null;
-				update_option( $key, $job, false );
-				wp_schedule_single_event( time() + 5, self::WORKER, array( $key ) );
-				return true;
+				$order_lock = 'order_' . substr( $key, strlen( self::JOB_PREFIX ) );
+				if ( ! self::lock( $order_lock, 0 ) ) {
+					return false;
+				}
+				try {
+					wp_cache_delete( $key, 'options' );
+					$job = get_option( $key, null );
+					if ( ! is_array( $job ) || ! hash_equals( $job_id, $job['id'] ?? '' )
+						|| 'failed' !== ( $job['status'] ?? '' ) ) {
+						return false;
+					}
+					$previous = $job;
+					$job['status'] = 'queued';
+					$job['error'] = null;
+					$job['next_retry_at'] = null;
+					self::save( $key, $job );
+					if ( ! self::schedule_worker( $key, time() + 5 ) ) {
+						$job = $previous;
+						self::save( $key, $job );
+						return false;
+					}
+					return true;
+				} finally {
+					self::unlock( $order_lock );
+				}
 			}
 		}
 		return false;
@@ -893,15 +1099,14 @@ final class Enrolment_Processor {
 				$job['status'] = 'queued';
 				$job['next_retry_at'] = null;
 				self::save( $key, $job );
-				$scheduled = wp_schedule_single_event( time(), self::WORKER, array( $key ) );
-				if ( false === $scheduled || is_wp_error( $scheduled ) ) {
+				if ( ! self::schedule_worker( $key, time() ) ) {
 					$history[ count( $history ) - 1 ]['schedule_result'] = 'failed';
 					$job['manual_reprocessing'] = $history;
 					$job['status'] = $previous_status;
 					$job['next_retry_at'] = $previous_retry_at;
 					self::save( $key, $job );
 					if ( 'retry_wait' === $previous_status && is_numeric( $previous_retry_at ) ) {
-						wp_schedule_single_event( max( time(), (int) $previous_retry_at ), self::WORKER, array( $key ) );
+						self::schedule_worker( $key, max( time(), (int) $previous_retry_at ) );
 					}
 					return false;
 				}
@@ -931,6 +1136,8 @@ final class Enrolment_Processor {
 			}
 			$manual_history = (array) ( $job['manual_reprocessing'] ?? array() );
 			$last_manual_reprocess = $manual_history ? $manual_history[ count( $manual_history ) - 1 ] : array();
+			$last_manual_at = is_array( $last_manual_reprocess ) && is_int( $last_manual_reprocess['at'] ?? null )
+				&& $last_manual_reprocess['at'] > 0 ? $last_manual_reprocess['at'] : null;
 			$jobs[] = array(
 				'id' => $job['id'], 'order_id' => $job['order_id'], 'transaction_id' => $job['transaction_id'],
 				'status' => $job['status'], 'attempts' => $job['attempts'], 'error' => $job['error'],
@@ -940,13 +1147,56 @@ final class Enrolment_Processor {
 				'retry_nowable' => 'retry_wait' === $job['status'],
 				'next_retry_at' => $job['next_retry_at'] ?? null,
 				'manual_reprocess_count' => count( $manual_history ),
-				'last_manual_reprocess' => array_intersect_key(
-					(array) $last_manual_reprocess,
-					array_flip( array( 'at', 'user_id', 'previous_error', 'action', 'previous_status' ) )
+				'last_manual_reprocess' => null === $last_manual_at ? null : array(
+					'at' => $last_manual_at,
+					'user_id' => is_int( $last_manual_reprocess['user_id'] ?? null ) && $last_manual_reprocess['user_id'] > 0
+						? $last_manual_reprocess['user_id'] : null,
+					'previous_error' => $last_manual_reprocess['previous_error'] ?? null,
+					'action' => in_array( $last_manual_reprocess['action'] ?? '', array( 'retry_now', 'reprocess' ), true )
+						? $last_manual_reprocess['action'] : null,
+					'previous_status' => $last_manual_reprocess['previous_status'] ?? null,
 				),
 			);
 		}
 		return $jobs;
+	}
+
+	public static function processing_health(): array {
+		if ( ! Config::staging() || ! current_user_can( 'manage_options' ) ) {
+			return array();
+		}
+		$health = get_option( self::HEALTH, array() );
+		$health = is_array( $health ) ? $health : array();
+		$worker_health = get_option( self::WORKER_HEALTH, array() );
+		$worker_health = is_array( $worker_health ) ? $worker_health : array();
+		$stranded = 0;
+		$next_worker = null;
+		foreach ( (array) get_option( self::INDEX, array() ) as $key ) {
+			if ( ! is_string( $key ) || ! preg_match( '/^oac_enrolment_job_[a-f0-9]{64}$/D', $key ) ) {
+				continue;
+			}
+			$job = get_option( $key, null );
+			if ( ! is_array( $job ) ) {
+				continue;
+			}
+			$scheduled = wp_next_scheduled( self::WORKER, array( $key ) );
+			if ( 'queued' === ( $job['status'] ?? '' ) && false === $scheduled ) {
+				++$stranded;
+			}
+			if ( false !== $scheduled && ( null === $next_worker || $scheduled < $next_worker ) ) {
+				$next_worker = $scheduled;
+			}
+		}
+		return array(
+			'cli_execution_eligible' => Config::cli_enrolment_eligible(),
+			'blocked_reason' => Config::enrolment_block_reason(),
+			'last_worker_execution_at' => $worker_health['last_worker_execution_at'] ?? null,
+			'last_successful_recovery_at' => $health['last_successful_recovery_at'] ?? null,
+			'last_recovery_error' => $health['last_recovery_error'] ?? null,
+			'stranded_queued_orders' => $stranded,
+			'next_processing_event_at' => $next_worker,
+			'next_recovery_event_at' => wp_next_scheduled( self::RECOVER ),
+		);
 	}
 
 	public static function register_routes(): void {

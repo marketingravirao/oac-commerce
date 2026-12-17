@@ -133,14 +133,16 @@ $environment = 'production';
 verify( false === strpos( render_page(), '<form' ) && 'blocked' === GHL_API::test_location(), 'production blocked' );
 $environment = 'staging';
 $ssl = false;
-verify( ! Config::staging(), 'HTTP blocked' );
+verify( ! Config::staging() && ! Config::enrolment_execution_context(), 'HTTP without SSL is blocked' );
 $ssl = true;
 $_SERVER['HTTP_HOST'] = $host . '.example.org';
-verify( ! Config::staging(), 'host suffix blocked' );
+verify( ! Config::staging() && ! Config::enrolment_execution_context(), 'host suffix blocked' );
 $_SERVER['HTTP_HOST'] = $host;
 $options['home'] = 'https://example.org';
 verify( ! Config::staging(), 'wrong configured home' );
 $options['home'] = 'https://' . $host;
+verify( ! Config::enrolment_processing() && 'enrolment_disabled' === Config::enrolment_block_reason(),
+	'missing enrolment flags keep processing disabled with an explicit reason' );
 foreach ( array( 'http://' . $host, 'https://' . $host . ':8443', 'https://example.org', 'https://user@' . $host ) as $url ) {
 	$options['siteurl'] = $url;
 	verify( 'blocked' === Config::save( $ids ) && 'blocked' === GHL_API::test_location(), 'unsafe site URL rejected' );

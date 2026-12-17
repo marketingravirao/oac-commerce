@@ -6,6 +6,7 @@ if ( 'cli' !== PHP_SAPI || defined( 'ABSPATH' ) ) {
 }
 define( 'ABSPATH', __DIR__ );
 define( 'OAC_GHL_TOKEN', 'engine_fixture_token_only' );
+define( 'WP_CLI', true );
 define( 'OAC_COMMERCE_ENROLMENT_ENABLED', true );
 define( 'OAC_COMMERCE_TEST_ENROLMENT_ENABLED', true );
 define( 'OAC_COMMERCE_ENROLMENT_START_AT', '2026-12-17T00:00:00+00:00' );
@@ -17,7 +18,24 @@ class Catalogue {
 class Database {
 	public $options = 'engine_fixture_options';
 	public $busy = false;
-	public function prepare( $query, $name, $wait = null ) { return $query; }
+	public function prepare( $query, $name = null, $wait = null ) {
+		$args = array_slice( func_get_args(), 1 );
+		foreach ( $args as $argument ) {
+			$replacement = is_int( $argument ) ? (string) $argument : "'" . str_replace( "'", "''", (string) $argument ) . "'";
+			$query = preg_replace( '/%[sd]/', $replacement, $query, 1 );
+		}
+		return $query;
+	}
+	public function esc_like( $value ) { return addcslashes( $value, '_%\\' ); }
+	public function get_col( $query ) {
+		if ( ! preg_match( "/option_name > '([^']*)'/", $query, $match ) ) return null;
+		$keys = array();
+		foreach ( array_keys( $GLOBALS['options'] ) as $key ) {
+			if ( preg_match( '/^oac_enrolment_job_[a-f0-9]{64}$/D', $key ) && $key > $match[1] ) $keys[] = $key;
+		}
+		sort( $keys, SORT_STRING );
+		return array_slice( $keys, 0, 100 );
+	}
 	public function get_var( $query ) {
 		if ( false !== strpos( $query, 'RELEASE_LOCK' ) ) return 1;
 		return $this->busy ? 0 : 1;
@@ -227,13 +245,14 @@ $row_b = array(
 $options[ Mappings::option() ] = array( 'course_a' => $row_a, 'course_b' => $row_b );
 $GLOBALS['checks'] = 0;
 $environment = 'staging';
+$ssl = true;
 $_SERVER = array( 'HTTP_HOST' => Config::HOST );
 function check( bool $condition, string $label ): void {
 	if ( ! $condition ) throw new \RuntimeException( $label );
 	++$GLOBALS['checks'];
 }
 function wp_get_environment_type() { return $GLOBALS['environment']; }
-function is_ssl() { return true; }
+function is_ssl() { return $GLOBALS['ssl']; }
 function wp_parse_url( $url ) { return parse_url( $url ); }
 function get_option( $key, $default = false ) { return $GLOBALS['options'][ $key ] ?? $default; }
 function update_option( $key, $value, $autoload = false ) {
@@ -248,6 +267,8 @@ function add_option( $key, $value, $deprecated = '', $autoload = null ) {
 }
 function wp_cache_delete( $key, $group = '' ) {}
 function current_user_can( $cap ) { return 'manage_options' === $cap; }
+function add_action( $hook, $callback ) { $GLOBALS['hooks'][ $hook ] = $callback; }
+function add_filter( $hook, $callback ) { $GLOBALS['filters'][ $hook ] = $callback; }
 function getenv( $name ) { return false; }
 function get_post_type( $id ) { return ''; }
 function get_post_status( $id ) { return ''; }
@@ -259,7 +280,11 @@ function wp_next_scheduled( $hook, $args = array() ) {
 	}
 	return false;
 }
-function wp_schedule_event( $time, $period, $hook ) {}
+function wp_schedule_event( $time, $period, $hook ) {
+	if ( false !== wp_next_scheduled( $hook ) ) return false;
+	$GLOBALS['scheduled'][] = array( 'time' => $time, 'hook' => $hook, 'args' => array(), 'period' => $period );
+	return true;
+}
 function wp_clear_scheduled_hook( $hook, $args = array() ) {
 	$scheduled = (array) ( $GLOBALS['scheduled'] ?? array() );
 	$GLOBALS['scheduled'] = array_values( array_filter( $scheduled, static function ( $event ) use ( $hook, $args ) {
@@ -268,6 +293,7 @@ function wp_clear_scheduled_hook( $hook, $args = array() ) {
 	return count( $scheduled ) - count( $GLOBALS['scheduled'] );
 }
 function wp_schedule_single_event( $time, $hook, $args = array() ) {
+	if ( false !== wp_next_scheduled( $hook, $args ) ) return true;
 	$GLOBALS['scheduled'][] = array( 'time' => $time, 'hook' => $hook, 'args' => $args );
 	return true;
 }
@@ -281,6 +307,15 @@ function process_key(): string {
 	throw new \RuntimeException( 'Missing persistent job' );
 }
 function job(): array { return get_option( process_key() ); }
+function process_due( string $key ): void {
+	$job = get_option( $key, array() );
+	if ( 'retry_wait' === ( $job['status'] ?? '' ) ) {
+		$job['next_retry_at'] = time() - 1;
+		update_option( $key, $job, false );
+	}
+	wp_clear_scheduled_hook( 'oac_process_payment_order', array( $key ) );
+	Enrolment_Processor::process( $key );
+}
 function payload( string $order = 'order123', string $transaction = 'trans123', string $contact = 'contact123' ): object {
 	return json_decode( json_encode( array(
 		'location' => array( 'id' => Config::ids()['location_id'] ), 'contact_id' => $contact,
@@ -301,6 +336,21 @@ check( ! property_exists( Fixture::$order, 'locationId' ), 'authoritative order 
 check( ! property_exists( Fixture::$order, 'markAsTest' ) && ! property_exists( Fixture::$transaction, 'markAsTest' ),
 	'verified test mode does not require markAsTest' );
 check( Config::enrolment_processing(), 'explicit staging test gate opens' );
+$saved_server = $_SERVER;
+$ssl = false;
+$_SERVER = array();
+check( Config::enrolment_processing(), 'trusted staging WP-CLI does not require HTTP host or SSL state' );
+$environment = 'production';
+check( ! Config::enrolment_processing(), 'WP-CLI rejects a non-staging environment' );
+$environment = 'staging';
+foreach ( array( 'home', 'siteurl' ) as $url_key ) {
+	$saved_url = $options[ $url_key ];
+	$options[ $url_key ] = 'https://staging.onlineastrologyclasses.com.evil.example';
+	check( ! Config::enrolment_processing(), 'WP-CLI rejects an unsafe ' . $url_key . ' URL' );
+	$options[ $url_key ] = $saved_url;
+}
+$_SERVER = $saved_server;
+$ssl = true;
 check( Enrolment_Processor::enqueue_webhook( payload() ), 'enqueue authenticated-contract fixture' );
 $key = process_key();
 $GLOBALS['wpdb']->busy = true;
@@ -357,7 +407,7 @@ $key = process_key();
 Enrolment_Processor::process( $key );
 check( 'retry_wait' === job()['status'] && 'contact_type_transport' === job()['error']
 	&& 'updating' === job()['items'][0]['contact_type'], 'type timeout records uncertain checkpoint without losing prior grants' );
-Enrolment_Processor::process( $key );
+process_due( $key );
 check( 'retry_wait' === job()['status'] && 'contact_tags_transport' === job()['error']
 	&& 'complete' === job()['items'][0]['contact_type'] && 'updating' === job()['items'][0]['contact_tags'],
 	'tag timeout recovers after independently completed type update' );
@@ -368,7 +418,7 @@ $tag_writes = array_values( array_filter( Fixture::$writes, static function ( $w
 check( 1 === count( $type_writes ) && array( 'type' => 'customer' ) === $type_writes[0][1]
 	&& 1 === count( $tag_writes ) && array( 'tags' => array( 'oac-student', 'oac-customer', 'oac-course-a' ) ) === $tag_writes[0][1],
 	'contact updates use separate verified API contracts' );
-Enrolment_Processor::process( $key );
+process_due( $key );
 check( 'completed' === job()['status'], 'contact update retries finish after idempotent verification' );
 $writes = count( Fixture::$writes );
 Enrolment_Processor::process( $key );
@@ -434,7 +484,7 @@ Enrolment_Processor::enqueue_webhook( payload() );
 $key = process_key();
 Enrolment_Processor::process( $key );
 check( 'retry_wait' === job()['status'] && 'complete' === job()['items'][0]['grant'], 'partial failure checkpoints successful grant' );
-Enrolment_Processor::process( $key );
+process_due( $key );
 check( 'completed' === job()['status'] && 1 === count( array_filter( Fixture::$writes, static function ( $write ) { return 'grant' === $write[0]; } ) ), 'retry resumes without duplicate grant' );
 
 Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line_retry', 'amount_minor' => 1299900 ) ) );
@@ -487,7 +537,7 @@ $GLOBALS['options'] = array(
 Fixture::$fail['record'] = 5;
 Enrolment_Processor::enqueue_webhook( payload() );
 $key = process_key();
-for ( $attempt = 0; $attempt < 5; ++$attempt ) Enrolment_Processor::process( $key );
+for ( $attempt = 0; $attempt < 5; ++$attempt ) process_due( $key );
 check( 'failed' === job()['status'] && 1 === count( Fixture::$enrolments ), 'bounded automatic attempts retain completed LMS grant' );
 check( Enrolment_Processor::retry( job()['id'] ), 'authorized manual retry schedules failed job' );
 Enrolment_Processor::process( $key );
@@ -503,7 +553,7 @@ $GLOBALS['options'] = array(
 Enrolment_Processor::enqueue_webhook( payload() );
 $key = process_key();
 Enrolment_Processor::process( $key );
-Enrolment_Processor::process( $key );
+process_due( $key );
 check( 'quarantined' === job()['status'] && 1 === count( Fixture::$writes ), 'ambiguous grant timeout is reviewed without repeating grant' );
 
 $GLOBALS['options'] = array(
@@ -516,7 +566,7 @@ Fixture::$fail['notification_timeout'] = true;
 Enrolment_Processor::enqueue_webhook( payload() );
 $key = process_key();
 Enrolment_Processor::process( $key );
-Enrolment_Processor::process( $key );
+process_due( $key );
 check( 'manual_review' === job()['status'] && 1 === Fixture::$notifications, 'notification timeout is not blindly redelivered' );
 
 $cases = array(
@@ -589,9 +639,118 @@ Enrolment_Processor::reconcile();
 $reconciliation = Enrolment_Processor::reconciliation_diagnostics();
 check( 'transport' === $reconciliation['last_error'], 'reconciliation API failures are surfaced safely' );
 
+$GLOBALS['options'] = array(
+	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+	Mappings::option() => array( 'course_a' => $row_a ),
+);
+$GLOBALS['scheduled'] = array();
+$GLOBALS['hooks'] = array();
+Enrolment_Processor::register();
+check( false !== wp_next_scheduled( 'oac_recover_enrolment_queue' )
+	&& 'oac_minutely' === array_values( array_filter( $GLOBALS['scheduled'], static function ( $event ) {
+		return 'oac_recover_enrolment_queue' === $event['hook'];
+	} ) )[0]['period'], 'enabled existing installs register recurring queue recovery on bootstrap' );
+$make_recovery_job = static function ( string $order, string $status, int $attempts = 0, $retry_at = null, array $items = array() ): array {
+	$key = 'oac_enrolment_job_' . hash( 'sha256', Config::ids()['location_id'] . '|' . $order );
+	return array(
+		'key' => $key,
+		'job' => array(
+			'id' => substr( hash( 'sha256', $key ), 0, 32 ),
+			'location_id' => Config::ids()['location_id'], 'order_id' => $order,
+			'transaction_id' => 'transaction_' . substr( $order, -8 ), 'contact_id' => 'contact123',
+			'status' => $status, 'attempts' => $attempts, 'next_retry_at' => $retry_at,
+			'items' => $items, 'error' => null, 'created_at' => time(), 'updated_at' => time(),
+			'notification' => 'pending',
+		),
+	);
+};
+$recovery_jobs = array();
+for ( $index = 0; $index < 12; ++$index ) {
+	$recovery_jobs[] = $make_recovery_job( 'queued_recovery_' . sprintf( '%02d', $index ), 'queued' );
+}
+$future_retry_at = time() + 600;
+$future_retry = $make_recovery_job( 'future_retry_order', 'retry_wait', 2, $future_retry_at );
+$due_retry = $make_recovery_job( 'due_retry_order', 'retry_wait', 2, time() - 1 );
+$checkpoint = array( array( 'line_id' => 'line_checkpoint', 'grant' => 'complete', 'record' => 'complete' ) );
+$interrupted = $make_recovery_job( 'interrupted_order', 'processing', 1, null, $checkpoint );
+$terminal_quarantine = $make_recovery_job( 'quarantined_order', 'quarantined' );
+$terminal_completed = $make_recovery_job( 'completed_order', 'completed' );
+foreach ( array( $future_retry, $due_retry, $interrupted, $terminal_quarantine, $terminal_completed ) as $entry ) {
+	$recovery_jobs[] = $entry;
+}
+$recovery_keys = array();
+foreach ( $recovery_jobs as $entry ) {
+	$options[ $entry['key'] ] = $entry['job'];
+	$recovery_keys[ $entry['job']['order_id'] ] = $entry['key'];
+}
+Enrolment_Processor::recover_queue();
+$worker_events = static function () {
+	return array_values( array_filter( $GLOBALS['scheduled'], static function ( $event ) {
+		return 'oac_process_payment_order' === $event['hook'];
+	} ) );
+};
+check( 10 === count( $worker_events() ), 'queue recovery schedules a bounded batch of ten orders' );
+$health = Enrolment_Processor::processing_health();
+$expected_stranded = 0;
+foreach ( $recovery_jobs as $entry ) {
+	if ( 'queued' === $entry['job']['status'] && false === wp_next_scheduled( 'oac_process_payment_order', array( $entry['key'] ) ) ) {
+		++$expected_stranded;
+	}
+}
+check( $expected_stranded === $health['stranded_queued_orders']
+	&& true === $health['cli_execution_eligible'] && null !== $health['last_successful_recovery_at']
+	&& null !== $health['next_processing_event_at'] && null !== $health['next_recovery_event_at'],
+	'diagnostics report CLI eligibility, successful recovery and stranded queued jobs' );
+$find_worker_event = static function ( string $key ) use ( $worker_events ): array {
+	return array_values( array_filter( $worker_events(), static function ( $event ) use ( $key ) {
+		return array( $key ) === $event['args'];
+	} ) );
+};
+Enrolment_Processor::recover_queue();
+check( 15 === count( $worker_events() ), 'successive bounded recovery passes resume queue scanning' );
+check( 1 === count( $find_worker_event( $future_retry['key'] ) )
+	&& $future_retry_at === $find_worker_event( $future_retry['key'] )[0]['time'],
+	'future retry recovery preserves its backoff timestamp' );
+check( 1 === count( $find_worker_event( $due_retry['key'] ) )
+	&& $find_worker_event( $due_retry['key'] )[0]['time'] <= time(),
+	'due retry recovery schedules without bypassing due time' );
+check( 1 === count( $find_worker_event( $interrupted['key'] ) )
+	&& $checkpoint === get_option( $interrupted['key'] )['items'],
+	'interrupted workers recover without changing completed checkpoints' );
+check( ! $find_worker_event( $terminal_quarantine['key'] ) && ! $find_worker_event( $terminal_completed['key'] ),
+	'recovery excludes quarantined and completed jobs' );
+check( in_array( $recovery_keys['queued_recovery_00'], get_option( 'oac_enrolment_job_index', array() ), true ),
+	'recovery discovers queued options missing from the prior capped index' );
+$events_before_repeat = count( $worker_events() );
+Enrolment_Processor::recover_queue();
+check( $events_before_repeat === count( $worker_events() ), 'repeated recovery does not duplicate scheduled jobs' );
+$future_job = get_option( $future_retry['key'] );
+wp_clear_scheduled_hook( 'oac_process_payment_order', array( $future_retry['key'] ) );
+$attempts_before_early_worker = $future_job['attempts'];
+$writes_before_early_worker = count( Fixture::$writes );
+Enrolment_Processor::process( $future_retry['key'] );
+check( 'retry_wait' === get_option( $future_retry['key'] )['status']
+	&& $attempts_before_early_worker === get_option( $future_retry['key'] )['attempts']
+	&& $writes_before_early_worker === count( Fixture::$writes )
+	&& $future_retry_at === $find_worker_event( $future_retry['key'] )[0]['time'],
+	'worker invocation cannot bypass a future retry backoff' );
+$GLOBALS['wpdb']->busy = true;
+$events_before_lock = count( $worker_events() );
+Enrolment_Processor::recover_queue();
+check( $events_before_lock === count( $worker_events() ), 'concurrent recovery execution is locked out' );
+$GLOBALS['wpdb']->busy = false;
+$job_without_history = array_values( array_filter( Enrolment_Processor::diagnostics(), static function ( $job ) {
+	return 'queued_recovery_00' === $job['order_id'];
+} ) );
+check( 1 === count( $job_without_history ) && null === $job_without_history[0]['last_manual_reprocess'],
+	'diagnostics return null manual history when no reprocessing occurred' );
+
 $environment = 'production';
 $writes = count( Fixture::$writes );
 check( ! Config::enrolment_processing(), 'production disables processing despite constants' );
 Enrolment_Processor::process( process_key() );
 check( $writes === count( Fixture::$writes ), 'production guard blocks all writes' );
+Enrolment_Processor::recover_queue();
+check( 15 === count( $worker_events() ), 'production blocks queue recovery from scheduling jobs' );
 echo 'PASS: ' . $GLOBALS['checks'] . " enrolment-engine fixture checks.\n";

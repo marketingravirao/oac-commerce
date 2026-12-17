@@ -124,14 +124,16 @@ final class GHL_API {
 
 	private static function get( string $path, string $version, bool $student_read = false, bool $store_read = false, bool $processing_read = false ) {
 		$store_read = $store_read || ( 'v3' === $version && Catalogue::syncing() && 0 === strpos( $path, '/products/' ) );
-		if ( ! Config::staging() || ( ! $student_read && ! $store_read && ! $processing_read && ! current_user_can( 'manage_options' ) ) ) {
+		$environment_allowed = $processing_read ? Config::enrolment_processing() : Config::staging();
+		if ( ! $environment_allowed || ( ! $student_read && ! $store_read && ! $processing_read && ! current_user_can( 'manage_options' ) ) ) {
 			return 'blocked';
 		}
 		return self::request( $path, $version, 'GET', array(), $processing_read );
 	}
 
 	private static function request( string $path, string $version, string $method, array $body = array(), bool $processing = false ) {
-		if ( ! Config::staging() || ( $processing && ! Config::enrolment_processing() ) ) {
+		$environment_allowed = $processing ? Config::enrolment_processing() : Config::staging();
+		if ( ! $environment_allowed ) {
 			return 'blocked';
 		}
 		$id = Config::ids()['location_id'];

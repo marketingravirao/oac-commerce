@@ -123,6 +123,16 @@ Previous GET bookmarks under options-general.php?page=oac-commerce and options-g
 
 The [versioned HighLevel location reference](https://marketplace.gohighlevel.com/docs/2021-07-28/ghl/locations/get-location) documents the requested `2021-07-28` version. The [default reference](https://marketplace.gohighlevel.com/docs/ghl/locations/get-location) displays `v3`. The client pins the requested version for this operation only.
 
+### Staging enrolment background processing and live-migration gate
+
+The confirmed root cause was the shared `Config::staging()` check requiring `is_ssl()` and `HTTP_HOST`, which are not set for the server's WP-CLI process. The staging host disables traffic-triggered WP-Cron. Its existing server-level cron must run `wp cron event run --due-now` every minute; the plugin does not change Hostinger cron configuration. Enrolment processing can run under CLI only when `PHP_SAPI === 'cli'`, `WP_CLI === true`, WordPress environment type is `staging`, and both configured home and site URLs match the exact approved HTTPS staging host. HTTP requests keep the existing HTTPS, host, webhook-secret, REST permission and nonce checks. Enrolment/test flags and the ISO start boundary remain mandatory.
+
+On plugin bootstrap, enabled staging installs schedule queue recovery, including existing installations that are not reactivated. Recovery walks persisted job options with a stored cursor, schedules at most ten recoverable jobs per pass, restores missing worker events and interrupted jobs, and honors retry timestamps. Completed, failed, quarantined and manual-review orders are not auto-run; recovery does not import historical orders or bypass authoritative payment checks. Diagnostics expose CLI configuration eligibility, a sanitized block reason, worker/recovery timestamps, stranded queued count and next scheduled events.
+
+**Acceptance test for the existing stranded order:** after an approved staging deployment and configuration review, verify that the order was created after `OAC_COMMERCE_ENROLMENT_START_AT` and is a known test payment; confirm the staging flags and exact URLs; invoke the host's existing `wp cron event run --due-now`, allow the initial 60-second recovery schedule and next cron tick, and inspect Diagnostics. Confirm worker/recovery timestamps advanced, the order left `queued`, attempts/checkpoints are retained, and only one LMS grant and associated record exist. Run the command again and confirm no duplicate fulfilment. This test was not run during local implementation.
+
+This is not a production-readiness decision or live-migration approval. Production release still requires separately approved live payment/provider validation and a production architecture/security review. Staging test-enrolment restrictions remain in effect.
+
 ## Acceptance checks for an authorized WordPress environment
 
 - Verify administrator access, denial for a subscriber, and rejection of missing, altered and exchanged nonces for both forms.

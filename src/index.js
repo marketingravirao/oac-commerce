@@ -31,7 +31,13 @@ const routes = {
 	diagnostics: 'diagnostics',
 	settings: 'settings',
 };
-const date = (ts) => (ts ? new Date(ts * 1000).toLocaleString() : '—');
+const date = (ts) => {
+	const value = Number(ts);
+	const parsed = new Date(value * 1000);
+	return Number.isFinite(value) && value > 0 && !Number.isNaN(parsed.getTime())
+		? parsed.toLocaleString()
+		: '—';
+};
 const yes = (v) => (v ? __('Yes', 'oac-commerce') : __('No', 'oac-commerce'));
 
 export function request(path, method = 'GET', data) {
@@ -164,6 +170,20 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 				</small>
 			</Card>
 			<div className="payment-diagnostics">
+				{hook.processing_health && (
+					<Card title="Background processing health" icon={Activity}>
+						<Facts items={{
+							'CLI execution eligibility': hook.processing_health.cli_execution_eligible ? 'Eligible' : 'Blocked',
+							'Processing blocked reason': hook.processing_health.blocked_reason || 'None',
+							'Last worker execution': date(hook.processing_health.last_worker_execution_at),
+							'Last successful queue recovery': date(hook.processing_health.last_successful_recovery_at),
+							'Stranded queued orders': hook.processing_health.stranded_queued_orders ?? 0,
+							'Next scheduled processing event': date(hook.processing_health.next_processing_event_at),
+							'Next queue recovery': date(hook.processing_health.next_recovery_event_at),
+							'Queue recovery error': hook.processing_health.last_recovery_error || 'None',
+						}} />
+					</Card>
+				)}
 				{hook.jobs?.length > 0 && (
 					<div className="enrolment-jobs">
 						<h3>Enrolment processing</h3>
@@ -180,8 +200,8 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 									'Last manual reprocess': job.last_manual_reprocess?.at
 										? date(job.last_manual_reprocess.at) + ' · '
 											+ (job.last_manual_reprocess.action === 'retry_now' ? 'Retry now' : 'Reprocess')
-											+ ' · admin ' + job.last_manual_reprocess.user_id
-										: 'Never',
+											+ ' · ' + (job.last_manual_reprocess.user_id ? 'admin ' + job.last_manual_reprocess.user_id : 'admin —')
+										: '—',
 								}} />
 								{job.items.map((item) => (
 									<div className="enrolment-item" key={item.line_id}>
