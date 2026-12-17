@@ -123,7 +123,7 @@ final class Enrolment_Processor {
 				'location_id' => $ids['location_id'], 'order_id' => $ids['order_id'],
 				'transaction_id' => $ids['transaction_id'], 'contact_id' => $ids['contact_id'],
 				'source' => $source, 'created_at' => time(), 'updated_at' => time(),
-				'status' => 'queued', 'attempts' => 0, 'error' => null, 'items' => array(),
+				'status' => 'queued', 'attempts' => 0, 'error' => null, 'next_retry_at' => null, 'items' => array(),
 				'notification' => 'pending',
 				'webhook_amount_minor' => $ids['webhook_amount_minor'] ?? null,
 			);
@@ -539,6 +539,7 @@ final class Enrolment_Processor {
 				return;
 			}
 			$job['status'] = 'processing';
+			$job['next_retry_at'] = null;
 			++$job['attempts'];
 			$job['error'] = null;
 			self::save( $key, $job );
@@ -581,6 +582,7 @@ final class Enrolment_Processor {
 				return;
 			}
 			$job['status'] = 'completed';
+			$job['next_retry_at'] = null;
 			$job['error'] = null;
 			self::save( $key, $job );
 		} catch ( \Throwable $error ) {
@@ -611,14 +613,17 @@ final class Enrolment_Processor {
 			unset( $failed_item );
 			$job['status'] = $terminal ? 'quarantined' : ( $job['attempts'] >= self::MAX_ATTEMPTS ? 'failed' : 'retry_wait' );
 			$job['error'] = $reason;
+			$delay = array( 60, 300, 900, 3600 );
+			$job['next_retry_at'] = 'retry_wait' === $job['status']
+				? time() + $delay[ min( count( $delay ) - 1, max( 0, $job['attempts'] - 1 ) ) ]
+				: null;
 			try {
 				self::save( $key, $job );
 			} catch ( \Throwable $ignored ) {
 				return;
 			}
 			if ( 'retry_wait' === $job['status'] ) {
-				$delays = array( 60, 300, 900, 3600 );
-				wp_schedule_single_event( time() + $delays[ min( count( $delays ) - 1, max( 0, $job['attempts'] - 1 ) ) ], self::WORKER, array( $key ) );
+				wp_schedule_single_event( $job['next_retry_at'], self::WORKER, array( $key ) );
 			}
 		} finally {
 			self::unlock( $order_lock );
@@ -849,7 +854,8 @@ final class Enrolment_Processor {
 				continue;
 			}
 			$job = get_option( $key, null );
-			if ( ! is_array( $job ) || ! hash_equals( $job_id, $job['id'] ?? '' ) || 'quarantined' !== ( $job['status'] ?? '' ) ) {
+			if ( ! is_array( $job ) || ! hash_equals( $job_id, $job['id'] ?? '' )
+				|| ! in_array( $job['status'] ?? '', array( 'quarantined', 'retry_wait' ), true ) ) {
 				continue;
 			}
 			if ( ! self::id( $job['location_id'] ?? null ) || Config::ids()['location_id'] !== $job['location_id']
@@ -865,8 +871,14 @@ final class Enrolment_Processor {
 				wp_cache_delete( $key, 'options' );
 				$job = get_option( $key, null );
 				if ( ! is_array( $job ) || ! hash_equals( $job_id, $job['id'] ?? '' )
-					|| 'quarantined' !== ( $job['status'] ?? '' )
+					|| ! in_array( $job['status'] ?? '', array( 'quarantined', 'retry_wait' ), true )
 					|| Config::ids()['location_id'] !== ( $job['location_id'] ?? null ) ) {
+					return false;
+				}
+				$previous_status = $job['status'];
+				$previous_retry_at = $job['next_retry_at'] ?? null;
+				$cleared = wp_clear_scheduled_hook( self::WORKER, array( $key ) );
+				if ( false === $cleared || is_wp_error( $cleared ) ) {
 					return false;
 				}
 				$history = (array) ( $job['manual_reprocessing'] ?? array() );
@@ -874,11 +886,25 @@ final class Enrolment_Processor {
 					'at' => time(),
 					'user_id' => $user_id,
 					'previous_error' => preg_match( '/^[a-z0-9_]{3,48}$/D', $job['error'] ?? '' ) ? $job['error'] : 'unknown',
+					'action' => 'retry_wait' === $previous_status ? 'retry_now' : 'reprocess',
+					'previous_status' => $previous_status,
 				);
 				$job['manual_reprocessing'] = $history;
 				$job['status'] = 'queued';
+				$job['next_retry_at'] = null;
 				self::save( $key, $job );
-				wp_schedule_single_event( time() + 5, self::WORKER, array( $key ) );
+				$scheduled = wp_schedule_single_event( time(), self::WORKER, array( $key ) );
+				if ( false === $scheduled || is_wp_error( $scheduled ) ) {
+					$history[ count( $history ) - 1 ]['schedule_result'] = 'failed';
+					$job['manual_reprocessing'] = $history;
+					$job['status'] = $previous_status;
+					$job['next_retry_at'] = $previous_retry_at;
+					self::save( $key, $job );
+					if ( 'retry_wait' === $previous_status && is_numeric( $previous_retry_at ) ) {
+						wp_schedule_single_event( max( time(), (int) $previous_retry_at ), self::WORKER, array( $key ) );
+					}
+					return false;
+				}
 				return true;
 			} finally {
 				self::unlock( $order_lock );
@@ -911,8 +937,13 @@ final class Enrolment_Processor {
 				'created_at' => $job['created_at'], 'notification' => $job['notification'] ?? 'not_configured',
 				'items' => $items, 'retryable' => 'failed' === $job['status'],
 				'reprocessable' => 'quarantined' === $job['status'],
+				'retry_nowable' => 'retry_wait' === $job['status'],
+				'next_retry_at' => $job['next_retry_at'] ?? null,
 				'manual_reprocess_count' => count( $manual_history ),
-				'last_manual_reprocess' => array_intersect_key( (array) $last_manual_reprocess, array_flip( array( 'at', 'user_id', 'previous_error' ) ) ),
+				'last_manual_reprocess' => array_intersect_key(
+					(array) $last_manual_reprocess,
+					array_flip( array( 'at', 'user_id', 'previous_error', 'action', 'previous_status' ) )
+				),
 			);
 		}
 		return $jobs;

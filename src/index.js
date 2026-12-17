@@ -173,11 +173,14 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 									'Transaction': job.transaction_id,
 									'Status': job.status,
 									'Attempts': job.attempts,
+									'Next scheduled retry': job.next_retry_at ? date(job.next_retry_at) : '—',
 									'Last error': job.error || 'None',
 									'Internal notification': job.notification || 'Not configured',
 									'Manual reprocessings': job.manual_reprocess_count || 0,
 									'Last manual reprocess': job.last_manual_reprocess?.at
-										? date(job.last_manual_reprocess.at) + ' · admin ' + job.last_manual_reprocess.user_id
+										? date(job.last_manual_reprocess.at) + ' · '
+											+ (job.last_manual_reprocess.action === 'retry_now' ? 'Retry now' : 'Reprocess')
+											+ ' · admin ' + job.last_manual_reprocess.user_id
 										: 'Never',
 								}} />
 								{job.items.map((item) => (
@@ -194,24 +197,28 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 										'Enrolment retry scheduled.',
 									)}>Retry failed processing</Button>
 								)}
-								{job.reprocessable && (reprocessing === job.id ? (
+								{(job.reprocessable || job.retry_nowable) && (reprocessing === job.id ? (
 									<div className="reprocess-confirmation">
-										<p>Reprocess this order? Payment, contact, course mapping, and duplicate checks will run again. Completed steps will be preserved.</p>
+										<p>{job.retry_nowable
+											? 'Run the scheduled retry now? Completed steps and payment, contact, course mapping, and duplicate checks will be preserved.'
+											: 'Reprocess this order? Payment, contact, course mapping, and duplicate checks will run again. Completed steps will be preserved.'}</p>
 										<div className="line">
 											<Button disabled={busy} onClick={async () => {
 												const queued = await run(
 													'diagnostics/enrolments/' + job.id + '/reprocess',
 													'POST',
 													{ confirmed: true },
-													'Order reprocessing queued.',
+													job.retry_nowable ? 'Immediate retry queued.' : 'Order reprocessing queued.',
 												);
 												if (queued) setReprocessing('');
-											}}>Confirm reprocess</Button>
+											}}>{job.retry_nowable ? 'Retry now' : 'Confirm reprocess'}</Button>
 											<Button disabled={busy} onClick={() => setReprocessing('')}>Cancel</Button>
 										</div>
 									</div>
 								) : (
-									<Button disabled={busy} onClick={() => setReprocessing(job.id)}>Reprocess order</Button>
+									<Button disabled={busy} onClick={() => setReprocessing(job.id)}>
+										{job.retry_nowable ? 'Retry now' : 'Reprocess order'}
+									</Button>
 								))}
 							</Card>
 						))}

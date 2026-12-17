@@ -253,10 +253,24 @@ function get_post_type( $id ) { return ''; }
 function get_post_status( $id ) { return ''; }
 function sanitize_text_field( $value ) { return trim( strip_tags( $value ) ); }
 function wp_json_encode( $value ) { return json_encode( $value ); }
-function wp_next_scheduled( $hook ) { return false; }
+function wp_next_scheduled( $hook, $args = array() ) {
+	foreach ( (array) ( $GLOBALS['scheduled'] ?? array() ) as $event ) {
+		if ( $hook === $event['hook'] && $args === $event['args'] ) return $event['time'];
+	}
+	return false;
+}
 function wp_schedule_event( $time, $period, $hook ) {}
-function wp_clear_scheduled_hook( $hook ) {}
-function wp_schedule_single_event( $time, $hook, $args = array() ) { $GLOBALS['scheduled'][] = array( $hook, $args ); return true; }
+function wp_clear_scheduled_hook( $hook, $args = array() ) {
+	$scheduled = (array) ( $GLOBALS['scheduled'] ?? array() );
+	$GLOBALS['scheduled'] = array_values( array_filter( $scheduled, static function ( $event ) use ( $hook, $args ) {
+		return $hook !== $event['hook'] || $args !== $event['args'];
+	} ) );
+	return count( $scheduled ) - count( $GLOBALS['scheduled'] );
+}
+function wp_schedule_single_event( $time, $hook, $args = array() ) {
+	$GLOBALS['scheduled'][] = array( 'time' => $time, 'hook' => $hook, 'args' => $args );
+	return true;
+}
 function wp_safe_remote_get( $url, $args ) { return Fixture::transport( $url, $args ); }
 function wp_safe_remote_request( $url, $args ) { return Fixture::transport( $url, $args ); }
 function is_wp_error( $value ) { return $value instanceof \Exception; }
@@ -433,7 +447,34 @@ Fixture::$fail['order_timeout'] = true;
 Enrolment_Processor::enqueue_webhook( payload() );
 $key = process_key();
 Enrolment_Processor::process( $key );
-check( 'retry_wait' === job()['status'] && 0 === count( Fixture::$writes ), 'authoritative API timeout is queued for retry before writes' );
+check( 'retry_wait' === job()['status'] && 0 === count( Fixture::$writes )
+	&& job()['next_retry_at'] > time(), 'authoritative API timeout records its scheduled retry time' );
+$retry_job = job();
+$visible_jobs = Enrolment_Processor::diagnostics();
+$visible_retry = array_values( array_filter( $visible_jobs, static function ( $entry ) use ( $retry_job ) {
+	return $entry['id'] === $retry_job['id'];
+} ) );
+check( 1 === count( $visible_retry ) && true === $visible_retry[0]['retry_nowable']
+	&& $retry_job['next_retry_at'] === $visible_retry[0]['next_retry_at'], 'diagnostics expose retry-wait state and due time' );
+$retry_attempts = $retry_job['attempts'];
+$retry_checkpoints = $retry_job['items'];
+check( Enrolment_Processor::reprocess( $retry_job['id'], 17 ), 'administrator can override retry wait' );
+$retry_queued = job();
+check( 'queued' === $retry_queued['status'] && null === $retry_queued['next_retry_at']
+	&& $retry_attempts === $retry_queued['attempts'] && $retry_checkpoints === $retry_queued['items'],
+	'immediate retry preserves attempts and checkpoints' );
+check( 'retry_now' === $retry_queued['manual_reprocessing'][0]['action']
+	&& 'retry_wait' === $retry_queued['manual_reprocessing'][0]['previous_status'], 'manual retry action is audited' );
+$matching_events = array_values( array_filter( $GLOBALS['scheduled'], static function ( $event ) use ( $key ) {
+	return 'oac_process_payment_order' === $event['hook'] && array( $key ) === $event['args'];
+} ) );
+check( 1 === count( $matching_events ) && $matching_events[0]['time'] <= time() + 1,
+	'immediate retry replaces delayed/duplicate events with one due event' );
+check( ! Enrolment_Processor::reprocess( $retry_job['id'], 17 ) && 1 === count( array_filter(
+	$GLOBALS['scheduled'], static function ( $event ) use ( $key ) {
+		return 'oac_process_payment_order' === $event['hook'] && array( $key ) === $event['args'];
+	}
+) ), 'repeated submission cannot schedule duplicate processing' );
 Enrolment_Processor::process( $key );
 check( 'completed' === job()['status'], 'transient authoritative API timeout recovers' );
 
