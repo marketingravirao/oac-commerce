@@ -46,7 +46,7 @@ class Fixture {
 			);
 		}
 		self::$order = (object) array(
-			'_id' => 'order123', 'locationId' => 'x31fkxV6KjWe48HYdq6S',
+			'_id' => 'order123',
 			'altId' => 'x31fkxV6KjWe48HYdq6S', 'altType' => 'location',
 			'contactId' => 'contact123', 'status' => 'completed', 'paymentStatus' => 'paid',
 			'currency' => 'INR', 'amount' => $amount / 100, 'items' => $order_items,
@@ -259,6 +259,7 @@ function payload( string $order = 'order123', string $transaction = 'trans123', 
 }
 
 Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line001', 'amount_minor' => 1299900 ) ) );
+check( ! property_exists( Fixture::$order, 'locationId' ), 'authoritative order fixture omits top-level locationId' );
 check( Config::enrolment_processing(), 'explicit staging test gate opens' );
 check( Enrolment_Processor::enqueue_webhook( payload() ), 'enqueue authenticated-contract fixture' );
 $key = process_key();
@@ -387,6 +388,19 @@ foreach ( $cases as $label => $change ) {
 	Enrolment_Processor::process( $key );
 	check( 'quarantined' === job()['status'] && empty( Fixture::$writes ), $label . ' quarantined before writes' );
 }
+
+$GLOBALS['options'] = array(
+	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+	Mappings::option() => array( 'course_a' => $row_a ),
+);
+Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line_location_conflict', 'amount_minor' => 1299900 ) ) );
+Fixture::$order->locationId = 'conflicting-location';
+Enrolment_Processor::enqueue_webhook( payload() );
+$key = process_key();
+Enrolment_Processor::process( $key );
+check( 'quarantined' === job()['status'] && 'order_location_conflict' === job()['error'] && empty( Fixture::$writes ),
+	'conflicting optional order location is quarantined before writes' );
 
 $GLOBALS['options'] = array(
 	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',

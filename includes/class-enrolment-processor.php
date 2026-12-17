@@ -271,14 +271,32 @@ final class Enrolment_Processor {
 		$query = http_build_query( array( 'altId' => $job['location_id'], 'altType' => 'location' ), '', '&', PHP_QUERY_RFC3986 );
 		$response = self::api( '/payments/orders/' . rawurlencode( $job['order_id'] ) . '?' . $query, '2021-07-28' );
 		$order = $response->order ?? $response;
-		if ( ! is_object( $order ) || ( $order->_id ?? null ) !== $job['order_id']
-			|| ( $order->locationId ?? null ) !== $job['location_id']
-			|| ( $order->contactId ?? null ) !== $job['contact_id']
-			|| ( $order->altId ?? null ) !== $job['location_id'] || 'location' !== ( $order->altType ?? null )
-			|| 'completed' !== strtolower( (string) ( $order->status ?? '' ) )
-			|| 'paid' !== strtolower( (string) ( $order->paymentStatus ?? '' ) )
-			|| 'INR' !== strtoupper( (string) ( $order->currency ?? '' ) ) ) {
-			throw new \RuntimeException( 'order_authority' );
+		if ( ! is_object( $order ) ) {
+			throw new \RuntimeException( 'order_response' );
+		}
+		if ( ( $order->_id ?? null ) !== $job['order_id'] ) {
+			throw new \RuntimeException( 'order_id_mismatch' );
+		}
+		if ( ( $order->contactId ?? null ) !== $job['contact_id'] ) {
+			throw new \RuntimeException( 'order_contact_mismatch' );
+		}
+		if ( property_exists( $order, 'locationId' ) && $order->locationId !== $job['location_id'] ) {
+			throw new \RuntimeException( 'order_location_conflict' );
+		}
+		if ( ( $order->altId ?? null ) !== $job['location_id'] ) {
+			throw new \RuntimeException( 'order_alt_id_mismatch' );
+		}
+		if ( 'location' !== ( $order->altType ?? null ) ) {
+			throw new \RuntimeException( 'order_alt_type_mismatch' );
+		}
+		if ( 'completed' !== strtolower( (string) ( $order->status ?? '' ) ) ) {
+			throw new \RuntimeException( 'order_status' );
+		}
+		if ( 'paid' !== strtolower( (string) ( $order->paymentStatus ?? '' ) ) ) {
+			throw new \RuntimeException( 'order_payment_status' );
+		}
+		if ( 'INR' !== strtoupper( (string) ( $order->currency ?? '' ) ) ) {
+			throw new \RuntimeException( 'order_currency' );
 		}
 		return $order;
 	}
@@ -558,7 +576,9 @@ final class Enrolment_Processor {
 		} catch ( \Throwable $error ) {
 			$reason = preg_match( '/^[a-z_]{3,48}$/D', $error->getMessage() ) ? $error->getMessage() : 'processing_error';
 			$terminal = in_array( $reason, array(
-				'order_authority', 'transaction_authority', 'transaction_missing', 'payment_amount',
+				'order_response', 'order_id_mismatch', 'order_contact_mismatch', 'order_location_conflict',
+				'order_alt_id_mismatch', 'order_alt_type_mismatch', 'order_status', 'order_payment_status',
+				'order_currency', 'transaction_authority', 'transaction_missing', 'payment_amount',
 				'payment_mode', 'contact_identity', 'order_items', 'order_line', 'unknown_mapping',
 				'ambiguous_mapping', 'payment_allocation', 'order_changed', 'webhook_contract',
 				'webhook_metadata', 'identity_conflict', 'duplicate_purchase', 'already_enrolled',
