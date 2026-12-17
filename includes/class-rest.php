@@ -8,6 +8,7 @@ final class Rest {
 
 	public static function register(): void {
 		Payment_Webhook::register();
+		Enrolment_Processor::register_routes();
 		$paths = array(
 			'settings' => array( 'GET', 'PUT' ),
 			'connection' => array( 'POST' ),

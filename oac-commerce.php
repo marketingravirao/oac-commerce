@@ -16,12 +16,13 @@ const VERSION = '0.9.2';
 const PLUGIN_FILE = __FILE__;
 
 require_once __DIR__ . '/includes/course-type.php';
-foreach ( array( 'course-pages', 'config', 'enrolment', 'verification', 'ghl-api', 'mappings', 'catalogue', 'operations', 'payment-webhook', 'rest', 'checkout', 'account', 'cart' ) as $module ) {
+foreach ( array( 'course-pages', 'config', 'enrolment', 'verification', 'ghl-api', 'mappings', 'catalogue', 'operations', 'enrolment-processor', 'payment-webhook', 'rest', 'checkout', 'account', 'cart' ) as $module ) {
 	require_once __DIR__ . '/includes/class-' . $module . '.php';
 }
 unset( $module );
 Course_Pages::register();
 add_action( 'rest_api_init', array( Rest::class, 'register' ) );
+add_action( 'init', array( Enrolment_Processor::class, 'register' ) );
 
 add_action( 'plugins_loaded', array( Catalogue::class, 'register' ) );
 add_action( 'init', array( Cart::class, 'register' ) );

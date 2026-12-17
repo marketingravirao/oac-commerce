@@ -107,9 +107,31 @@ final class GHL_API {
 	}
 
 	// Only internal callers construct paths. Never forward headers, raw bodies or transport errors.
-	private static function get( string $path, string $version, bool $student_read = false ) {
-		$store_read = 'v3' === $version && Catalogue::syncing() && 0 === strpos( $path, '/products/' );
-		if ( ! Config::staging() || ( ! $student_read && ! $store_read && ! current_user_can( 'manage_options' ) ) ) {
+	public static function processing_get( string $path, string $version ) {
+		if ( ! Config::enrolment_processing() || 0 !== strpos( $path, '/' ) || false !== strpos( $path, '..' ) ) {
+			return 'blocked';
+		}
+		return self::get( $path, $version, false, false, true );
+	}
+
+	public static function processing_write( string $path, string $version, string $method, array $body ) {
+		if ( ! Config::enrolment_processing() || ! in_array( $method, array( 'POST', 'PUT' ), true )
+			|| 0 !== strpos( $path, '/' ) || false !== strpos( $path, '..' ) ) {
+			return 'blocked';
+		}
+		return self::request( $path, $version, $method, $body, true );
+	}
+
+	private static function get( string $path, string $version, bool $student_read = false, bool $store_read = false, bool $processing_read = false ) {
+		$store_read = $store_read || ( 'v3' === $version && Catalogue::syncing() && 0 === strpos( $path, '/products/' ) );
+		if ( ! Config::staging() || ( ! $student_read && ! $store_read && ! $processing_read && ! current_user_can( 'manage_options' ) ) ) {
+			return 'blocked';
+		}
+		return self::request( $path, $version, 'GET', array(), $processing_read );
+	}
+
+	private static function request( string $path, string $version, string $method, array $body = array(), bool $processing = false ) {
+		if ( ! Config::staging() || ( $processing && ! Config::enrolment_processing() ) ) {
 			return 'blocked';
 		}
 		$id = Config::ids()['location_id'];
@@ -123,9 +145,7 @@ final class GHL_API {
 		}
 
 		try {
-			$response = wp_safe_remote_get(
-				'https://services.leadconnectorhq.com' . $path,
-				array(
+			$args = array(
 					'timeout'             => 10,
 					'redirection'         => 0,
 					'sslverify'           => true,
@@ -135,8 +155,16 @@ final class GHL_API {
 						'Accept'        => 'application/json',
 						'Version'       => $version,
 					),
-				)
-			);
+				);
+			if ( 'GET' !== $method ) {
+				$args['method'] = $method;
+				$args['headers']['Content-Type'] = 'application/json';
+				if ( $body ) {
+					$args['body'] = wp_json_encode( $body );
+				}
+			}
+			$url = 'https://services.leadconnectorhq.com' . $path;
+			$response = 'GET' === $method ? wp_safe_remote_get( $url, $args ) : wp_safe_remote_request( $url, $args );
 		} catch ( \Throwable $error ) {
 			return 'transport';
 		}
@@ -157,13 +185,21 @@ final class GHL_API {
 				return 'transport';
 			case 429:
 				return 'limited';
+			case 409:
+				return 'conflict';
 			case 200:
+			case 201:
+			case 204:
 				break;
 			default:
 				return $status >= 500 ? 'unavailable' : 'unexpected';
 		}
 
-		$data = json_decode( wp_remote_retrieve_body( $response ), false, 64, JSON_BIGINT_AS_STRING );
+		$response_body = wp_remote_retrieve_body( $response );
+		if ( '' === $response_body && ( 204 === $status || 'GET' !== $method ) ) {
+			return (object) array();
+		}
+		$data = json_decode( $response_body, false, 64, JSON_BIGINT_AS_STRING );
 		if ( ! is_object( $data ) || false !== strpos( (string) json_encode( $data, JSON_UNESCAPED_SLASHES ), $token ) ) {
 			return 'malformed';
 		}

@@ -1,0 +1,958 @@
+<?php
+namespace OAC\Commerce;
+
+defined( 'ABSPATH' ) || exit;
+
+final class Enrolment_Processor {
+	private const JOB_PREFIX = 'oac_enrolment_job_';
+	private const INDEX = 'oac_enrolment_job_index';
+	private const WORKER = 'oac_process_payment_order';
+	private const RECONCILE = 'oac_reconcile_payment_orders';
+	private const ASSOCIATION = '6b1d021f3e74c65a9f0c16a8';
+	private const OBJECT = 'custom_objects.course_enrolments';
+	private const MAX_ATTEMPTS = 5;
+
+	public static function register(): void {
+		add_action( self::WORKER, array( self::class, 'process' ) );
+		add_action( self::RECONCILE, array( self::class, 'reconcile' ) );
+		if ( Config::enrolment_processing() && ! wp_next_scheduled( self::RECONCILE ) ) {
+			wp_schedule_event( time() + 300, 'hourly', self::RECONCILE );
+		} elseif ( ! Config::enrolment_processing() ) {
+			wp_clear_scheduled_hook( self::RECONCILE );
+		}
+	}
+
+	public static function extract( $payload ): array {
+		$location = is_object( $payload->location ?? null ) ? ( $payload->location->id ?? null ) : null;
+		$contact = $payload->contact_id ?? null;
+		$payment = is_object( $payload->payment ?? null ) ? $payload->payment : null;
+		$customer = is_object( $payment->customer ?? null ) ? ( $payment->customer->id ?? null ) : null;
+		$order = $payment->order_id ?? null;
+		$transaction = $payment->transaction_id ?? null;
+		$custom = $payload->customData ?? null;
+		$custom_transaction = is_object( $custom ) ? ( $custom->transaction_id ?? null ) : null;
+		$custom_customer = is_object( $custom ) ? ( $custom->customer_id ?? null ) : null;
+		$event_type = is_object( $custom ) ? ( $custom->event_type ?? null ) : null;
+		$status = $payment->payment_status ?? null;
+
+		if ( ! is_string( $location ) || $location !== Config::ids()['location_id']
+			|| ! self::id( $contact ) || ! self::id( $order ) || ! self::id( $transaction )
+			|| $contact !== $customer || $contact !== $custom_customer || $transaction !== $custom_transaction
+			|| 'succeeded' !== strtolower( (string) $status )
+			|| ! in_array( strtolower( str_replace( ' ', '_', (string) $event_type ) ), array( 'payment_received', 'paymentreceived' ), true ) ) {
+			return array( 'error' => 'webhook_contract' );
+		}
+		$amount = is_object( $custom ) ? self::minor( $custom->payment_amount ?? null ) : null;
+		if ( null === $amount || 'INR' !== strtoupper( (string) ( $custom->currency ?? '' ) )
+			|| 'website' !== strtolower( (string) ( $custom->payment_source ?? '' ) )
+			|| 'razorpay' !== strtolower( (string) ( $custom->payment_gateway ?? '' ) ) ) {
+			return array( 'error' => 'webhook_metadata' );
+		}
+		return array(
+			'location_id' => $location, 'contact_id' => $contact, 'order_id' => $order,
+			'transaction_id' => $transaction, 'webhook_amount_minor' => $amount,
+		);
+	}
+
+	private static function id( $value ): bool {
+		return is_string( $value ) && preg_match( '/^[A-Za-z0-9_-]{6,80}$/D', $value );
+	}
+
+	private static function minor( $value ): ?int {
+		if ( is_float( $value ) && is_finite( $value ) ) {
+			$value = json_encode( $value, JSON_PRESERVE_ZERO_FRACTION );
+		}
+		if ( ! is_string( $value ) && ! is_int( $value ) ) {
+			return null;
+		}
+		if ( ! preg_match( '/^(0|[1-9][0-9]{0,11})(?:\.([0-9]{1,2}))?$/D', (string) $value, $parts ) ) {
+			return null;
+		}
+		$digits = ltrim( $parts[1] . str_pad( $parts[2] ?? '', 2, '0' ), '0' );
+		return '' === $digits ? 0 : ( (string) (int) $digits === $digits ? (int) $digits : null );
+	}
+
+	private static function key( string $location, string $order ): string {
+		return self::JOB_PREFIX . hash( 'sha256', $location . '|' . $order );
+	}
+
+	private static function lock( string $name, int $wait = 0 ): bool {
+		global $wpdb;
+		$lock = 'oac_enr_' . substr( hash( 'sha256', $wpdb->options . '|' . $name ), 0, 40 );
+		return '1' === (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s,%d)', $lock, $wait ) );
+	}
+
+	private static function unlock( string $name ): void {
+		global $wpdb;
+		$lock = 'oac_enr_' . substr( hash( 'sha256', $wpdb->options . '|' . $name ), 0, 40 );
+		$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
+	}
+
+	private static function enqueue_ids( array $ids, string $source ): bool {
+		if ( ! Config::enrolment_processing() || ! self::id( $ids['location_id'] ?? null )
+			|| $ids['location_id'] !== Config::ids()['location_id']
+			|| ! self::id( $ids['order_id'] ?? null ) || ! self::id( $ids['transaction_id'] ?? null )
+			|| ! self::id( $ids['contact_id'] ?? null ) || ! in_array( $source, array( 'webhook', 'reconciliation' ), true ) ) {
+			return false;
+		}
+		$lock_name = 'order_' . hash( 'sha256', $ids['location_id'] . '|' . $ids['order_id'] );
+		if ( ! self::lock( $lock_name, 1 ) ) {
+			return false;
+		}
+		try {
+			$key = self::key( $ids['location_id'], $ids['order_id'] );
+			wp_cache_delete( $key, 'options' );
+			$job = get_option( $key, null );
+			if ( null !== $job ) {
+				if ( ! is_array( $job ) ) {
+					return false;
+				}
+				if ( $job['transaction_id'] !== $ids['transaction_id'] || $job['contact_id'] !== $ids['contact_id'] ) {
+					$job['status'] = 'quarantined';
+					$job['error'] = 'identity_conflict';
+					update_option( $key, $job, false );
+					return true;
+				}
+				if ( ! in_array( $job['status'], array( 'completed', 'quarantined', 'manual_review' ), true ) ) {
+					wp_schedule_single_event( time() + 5, self::WORKER, array( $key ) );
+				}
+				return true;
+			}
+			$job = array(
+				'id' => substr( hash( 'sha256', $key ), 0, 32 ),
+				'location_id' => $ids['location_id'], 'order_id' => $ids['order_id'],
+				'transaction_id' => $ids['transaction_id'], 'contact_id' => $ids['contact_id'],
+				'source' => $source, 'created_at' => time(), 'updated_at' => time(),
+				'status' => 'queued', 'attempts' => 0, 'error' => null, 'items' => array(),
+				'notification' => 'pending',
+				'webhook_amount_minor' => $ids['webhook_amount_minor'] ?? null,
+			);
+			if ( ! add_option( $key, $job, '', false ) ) {
+				return false;
+			}
+			$index = (array) get_option( self::INDEX, array() );
+			array_unshift( $index, $key );
+			update_option( self::INDEX, array_slice( array_values( array_unique( $index ) ), 0, 50 ), false );
+			wp_schedule_single_event( time() + 5, self::WORKER, array( $key ) );
+			return true;
+		} finally {
+			self::unlock( $lock_name );
+		}
+	}
+
+	public static function enqueue_webhook( $payload ): bool {
+		$data = self::extract( $payload );
+		if ( isset( $data['error'] ) ) {
+			return self::quarantine_webhook( $payload, $data['error'] );
+		}
+		return self::enqueue_ids( $data, 'webhook' );
+	}
+
+	private static function quarantine_webhook( $payload, string $reason ): bool {
+		$location = is_object( $payload->location ?? null ) ? ( $payload->location->id ?? null ) : null;
+		$contact = $payload->contact_id ?? null;
+		$payment = is_object( $payload->payment ?? null ) ? $payload->payment : null;
+		$order = $payment->order_id ?? null;
+		$transaction = $payment->transaction_id ?? null;
+		if ( ! Config::enrolment_processing() || Config::ids()['location_id'] !== $location
+			|| ! self::id( $contact ) || ! self::id( $order ) || ! self::id( $transaction ) ) {
+			return false;
+		}
+		$lock_name = 'order_' . hash( 'sha256', $location . '|' . $order );
+		if ( ! self::lock( $lock_name, 1 ) ) {
+			return false;
+		}
+		try {
+			$key = self::key( $location, $order );
+			$job = array(
+				'id' => substr( hash( 'sha256', $key ), 0, 32 ),
+				'location_id' => $location, 'order_id' => $order,
+				'transaction_id' => $transaction, 'contact_id' => $contact,
+				'source' => 'webhook', 'created_at' => time(), 'updated_at' => time(),
+				'status' => 'quarantined', 'attempts' => 0, 'error' => $reason, 'items' => array(),
+				'notification' => 'not_sent',
+				'webhook_amount_minor' => null,
+			);
+			wp_cache_delete( $key, 'options' );
+			$existing = get_option( $key, null );
+			if ( is_array( $existing ) ) {
+				$existing['status'] = 'quarantined';
+				$existing['error'] = 'identity_conflict';
+				return update_option( $key, $existing, false ) || get_option( $key ) === $existing;
+			}
+			if ( ! add_option( $key, $job, '', false ) ) {
+				return false;
+			}
+			$index = (array) get_option( self::INDEX, array() );
+			array_unshift( $index, $key );
+			update_option( self::INDEX, array_slice( array_values( array_unique( $index ) ), 0, 50 ), false );
+			return true;
+		} finally {
+			self::unlock( $lock_name );
+		}
+	}
+
+	private static function api( string $path, string $version ) {
+		$result = GHL_API::processing_get( $path, $version );
+		if ( is_string( $result ) ) {
+			throw new \RuntimeException( $result );
+		}
+		return $result;
+	}
+
+	private static function write( string $path, string $version, string $method, array $body ) {
+		$result = GHL_API::processing_write( $path, $version, $method, $body );
+		if ( is_string( $result ) && 'conflict' !== $result ) {
+			throw new \RuntimeException( $result );
+		}
+		return $result;
+	}
+
+	private static function record_items( object $order, array $job ): array {
+		$list = $order->items ?? null;
+		if ( ! is_array( $list ) || ! $list || count( $list ) > 100 ) {
+			throw new \RuntimeException( 'order_items' );
+		}
+		$rows = Mappings::all();
+		$seen = array();
+		$seen_courses = array();
+		$items = array();
+		$total = 0;
+		foreach ( $list as $item ) {
+			if ( ! is_object( $item ) || ! is_object( $item->product ?? null ) || ! is_object( $item->price ?? null ) ) {
+				throw new \RuntimeException( 'order_line' );
+			}
+			$product = $item->product->_id ?? null;
+			$price = $item->price->_id ?? null;
+			$line = $item->lineItemId ?? null;
+			$qty = $item->qty ?? null;
+			$amount = self::minor( $item->price->amount ?? null );
+			if ( ! is_string( $product ) || ! is_string( $price ) || ! self::id( $line ) || isset( $seen[ $line ] )
+				|| ( ! is_int( $qty ) && ! is_float( $qty ) && ! ( is_string( $qty ) && preg_match( '/^(?:1|1\.0+)$/D', $qty ) ) )
+				|| 1.0 !== (float) $qty || null === $amount || $amount <= 0 ) {
+				throw new \RuntimeException( 'order_line' );
+			}
+			$seen[ $line ] = true;
+			$match = null;
+			foreach ( $rows as $key => $mapping ) {
+				if ( $product === $mapping['product'] && $price === $mapping['price'] ) {
+					if ( $match ) {
+						throw new \RuntimeException( 'ambiguous_mapping' );
+					}
+					$match = array( 'key' => $key, 'mapping' => $mapping );
+				}
+			}
+			if ( ! $match || empty( $match['mapping']['enabled'] ) || ! Mappings::valid( $match['mapping'] )
+				|| '' === $match['mapping']['enum'] || isset( $seen_courses[ $match['key'] ] ) ) {
+				throw new \RuntimeException( 'unknown_mapping' );
+			}
+			$seen_courses[ $match['key'] ] = true;
+			$total += $amount;
+			if ( $total > PHP_INT_MAX ) {
+				throw new \RuntimeException( 'amount_overflow' );
+			}
+			$items[] = array(
+				'line_id' => $line, 'course_key' => $match['key'], 'product_id' => $product,
+				'price_id' => $price, 'amount_minor' => $amount,
+				'enrolment_id' => self::enrolment_id( $match['key'], $line, $job['location_id'] . '|' . $job['order_id'] ),
+				'grant' => 'pending', 'record' => 'pending', 'association' => 'pending',
+				'tags' => 'pending', 'record_id' => null, 'error' => null,
+			);
+		}
+		return array( 'items' => $items, 'total_minor' => $total );
+	}
+
+	private static function enrolment_id( string $course, string $line, string $order ): string {
+		$prefix = 'master' === $course ? 'OAC-MA-' : 'OAC-' . strtoupper( $course ) . '-';
+		return $prefix . substr( hash( 'sha256', $order . '|' . $line ), 0, 32 );
+	}
+
+	private static function order( array $job ): object {
+		$query = http_build_query( array( 'altId' => $job['location_id'], 'altType' => 'location' ), '', '&', PHP_QUERY_RFC3986 );
+		$response = self::api( '/payments/orders/' . rawurlencode( $job['order_id'] ) . '?' . $query, '2021-07-28' );
+		$order = $response->order ?? $response;
+		if ( ! is_object( $order ) || ( $order->_id ?? null ) !== $job['order_id']
+			|| ( $order->locationId ?? null ) !== $job['location_id']
+			|| ( $order->contactId ?? null ) !== $job['contact_id']
+			|| ( $order->altId ?? null ) !== $job['location_id'] || 'location' !== ( $order->altType ?? null )
+			|| 'completed' !== strtolower( (string) ( $order->status ?? '' ) )
+			|| 'paid' !== strtolower( (string) ( $order->paymentStatus ?? '' ) )
+			|| 'INR' !== strtoupper( (string) ( $order->currency ?? '' ) ) ) {
+			throw new \RuntimeException( 'order_authority' );
+		}
+		return $order;
+	}
+
+	private static function transaction( array $job, object $order ): object {
+		$transactions = array();
+		$total = null;
+		for ( $offset = 0; $offset < 1000; $offset += 10 ) {
+			$query = http_build_query( array(
+				'altId' => $job['location_id'], 'altType' => 'location',
+				'entityId' => $job['order_id'], 'limit' => 10, 'offset' => $offset,
+			), '', '&', PHP_QUERY_RFC3986 );
+			$page = self::api( '/payments/transactions?' . $query, 'v3' );
+			$list = $page->data ?? $page->transactions ?? null;
+			$count = $page->totalCount ?? $page->total ?? null;
+			if ( ! is_array( $list ) || count( $list ) > 10 || ! is_int( $count ) || $count < 0
+				|| ( null !== $total && $total !== $count ) || ( ! $list && $offset < $count ) ) {
+				throw new \RuntimeException( 'transaction_pagination' );
+			}
+			$total = $count;
+			foreach ( $list as $row ) {
+				if ( ! is_object( $row ) || ! self::id( $row->_id ?? null ) || isset( $transactions[ $row->_id ] ) ) {
+					throw new \RuntimeException( 'transaction_pagination' );
+				}
+				$transactions[ $row->_id ] = $row;
+			}
+			if ( count( $transactions ) >= $total ) {
+				break;
+			}
+		}
+		if ( null === $total || count( $transactions ) !== $total || ! isset( $transactions[ $job['transaction_id'] ] ) ) {
+			throw new \RuntimeException( 'transaction_missing' );
+		}
+		$txn = $transactions[ $job['transaction_id'] ];
+		$succeeded = array_filter( $transactions, static function ( $row ) use ( $job ) {
+			return 'succeeded' === strtolower( (string) ( $row->status ?? '' ) )
+				&& 'order' === strtolower( (string) ( $row->entityType ?? '' ) )
+				&& $job['order_id'] === ( $row->entityId ?? null );
+		} );
+		if ( 1 !== count( $succeeded ) || ! isset( $succeeded[ $job['transaction_id'] ] ) ) {
+			throw new \RuntimeException( 'ambiguous_transaction' );
+		}
+		if ( 'succeeded' !== strtolower( (string) ( $txn->status ?? '' ) )
+			|| 'order' !== strtolower( (string) ( $txn->entityType ?? '' ) )
+			|| $job['order_id'] !== ( $txn->entityId ?? null )
+			|| 'INR' !== strtoupper( (string) ( $txn->currency ?? '' ) )
+			|| 0 !== self::minor( $txn->amountRefunded ?? null ) ) {
+			throw new \RuntimeException( 'transaction_authority' );
+		}
+		$order_amount = self::minor( $order->amount ?? null );
+		$txn_amount = self::minor( $txn->amount ?? null );
+		if ( null === $order_amount || null === $txn_amount || $order_amount !== $txn_amount ) {
+			throw new \RuntimeException( 'payment_amount' );
+		}
+		$mode = self::mode( array( $order, $txn ) );
+		if ( 'test' !== $mode ) {
+			throw new \RuntimeException( 'payment_mode' );
+		}
+		return $txn;
+	}
+
+	private static function mode( array $sources ): string {
+		$live_seen = $mark_seen = false;
+		$live_invalid = $mark_invalid = false;
+		$test_account = false;
+		$live_account = false;
+		$provider = false;
+		$walk = static function ( $node ) use ( &$walk, &$live_seen, &$mark_seen, &$live_invalid, &$mark_invalid, &$test_account, &$live_account, &$provider ) {
+			if ( is_object( $node ) || is_array( $node ) ) {
+				foreach ( $node as $key => $value ) {
+					$name = strtolower( (string) $key );
+					if ( 'livemode' === $name && is_bool( $value ) ) {
+						$live_seen = true;
+						$live_invalid = $live_invalid || $value;
+					} elseif ( 'markastest' === $name && is_bool( $value ) ) {
+						$mark_seen = true;
+						$mark_invalid = $mark_invalid || $value;
+					} elseif ( is_string( $value ) && false !== strpos( $name, 'provider' ) && false !== strpos( $name, 'account' )
+						&& 0 === strpos( strtolower( $value ), 'rzp_test_' ) ) {
+						$test_account = true;
+					} elseif ( is_string( $value ) && false !== strpos( $name, 'provider' ) && false !== strpos( $name, 'account' )
+						&& 0 === strpos( strtolower( $value ), 'rzp_live_' ) ) {
+						$live_account = true;
+					} elseif ( in_array( $name, array( 'provider', 'gateway', 'paymentprovider', 'paymentgateway' ), true )
+						&& is_string( $value ) && 'razorpay' === strtolower( $value ) ) {
+						$provider = true;
+					}
+					if ( is_object( $value ) || is_array( $value ) ) {
+						$walk( $value );
+					}
+				}
+			}
+		};
+		foreach ( $sources as $source ) {
+			$walk( $source );
+		}
+		if ( $live_invalid || $mark_invalid || $live_account ) {
+			return 'invalid';
+		}
+		return $live_seen && $mark_seen && ! $live_invalid && ! $mark_invalid && $test_account && ! $live_account && $provider ? 'test' : 'unknown';
+	}
+
+	private static function contact( array $job ): object {
+		$response = self::api( '/contacts/' . rawurlencode( $job['contact_id'] ), '2021-07-28' );
+		$contact = $response->contact ?? $response;
+		if ( ! is_object( $contact ) || ( $contact->id ?? null ) !== $job['contact_id']
+			|| ( $contact->locationId ?? null ) !== $job['location_id'] ) {
+			throw new \RuntimeException( 'contact_identity' );
+		}
+		return $contact;
+	}
+
+	private static function existing_records( array $job ): array {
+		$found = array();
+		$skip = 0;
+		$expected = null;
+		do {
+			$query = http_build_query( array(
+				'locationId' => $job['location_id'], 'associationIds' => self::ASSOCIATION,
+				'skip' => $skip, 'limit' => 50,
+			), '', '&', PHP_QUERY_RFC3986 );
+			$page = self::api( '/associations/relations/' . rawurlencode( $job['contact_id'] ) . '?' . $query, 'v3' );
+			$list = $page->relations ?? null;
+			$count = $page->total ?? null;
+			if ( ! is_array( $list ) || count( $list ) > 50 || ! is_int( $count ) || ( null !== $expected && $expected !== $count ) ) {
+				throw new \RuntimeException( 'association_pagination' );
+			}
+			$expected = $count;
+			foreach ( $list as $relation ) {
+				if ( ! is_object( $relation ) || self::ASSOCIATION !== ( $relation->associationId ?? null )
+					|| $job['contact_id'] !== ( $relation->firstRecordId ?? null )
+					|| $job['location_id'] !== ( $relation->locationId ?? null )
+					|| ! self::id( $relation->secondRecordId ?? null ) ) {
+					throw new \RuntimeException( 'association_identity' );
+				}
+				$record = self::api( '/objects/' . self::OBJECT . '/records/' . rawurlencode( $relation->secondRecordId ), 'v3' )->record ?? null;
+				if ( ! is_object( $record ) || $relation->secondRecordId !== ( $record->id ?? null )
+					|| $job['location_id'] !== ( $record->locationId ?? null ) || ! is_object( $record->properties ?? null ) ) {
+					throw new \RuntimeException( 'record_identity' );
+				}
+				$found[] = $record;
+			}
+			$skip += count( $list );
+			if ( $skip > 5000 || ( ! $list && $skip < $count ) ) {
+				throw new \RuntimeException( 'association_pagination' );
+			}
+		} while ( $skip < $expected );
+		return $found;
+	}
+
+	private static function lms_enrolled( string $product, string $contact, string $location ): bool {
+		$params = array( 'locationId' => $location, 'limit' => 50 );
+		$seen = array();
+		$found = false;
+		do {
+			$page = self::api( '/courses/products/' . rawurlencode( $product ) . '/enrollments?' . http_build_query( $params, '', '&', PHP_QUERY_RFC3986 ), 'v3' );
+			if ( ! is_array( $page->enrollments ?? null ) || ! property_exists( $page, 'nextCursor' ) ) {
+				throw new \RuntimeException( 'enrolment_pagination' );
+			}
+			foreach ( $page->enrollments as $entry ) {
+				if ( ! is_object( $entry ) || $product !== ( $entry->productId ?? null ) || ! self::id( $entry->contactId ?? null ) ) {
+					throw new \RuntimeException( 'enrolment_identity' );
+				}
+				$found = $found || $contact === $entry->contactId;
+			}
+			$cursor = $page->nextCursor;
+			if ( null === $cursor ) {
+				break;
+			}
+			if ( ! is_string( $cursor ) || '' === $cursor || isset( $seen[ $cursor ] ) ) {
+				throw new \RuntimeException( 'enrolment_pagination' );
+			}
+			$seen[ $cursor ] = true;
+			$params['cursor'] = $cursor;
+		} while ( true );
+		return $found;
+	}
+
+	private static function local_dates( object $order, array $mapping ): array {
+		$created = $order->createdAt ?? null;
+		if ( ! is_string( $created ) ) {
+			throw new \RuntimeException( 'order_date' );
+		}
+		try {
+			$zone = new \DateTimeZone( 'Asia/Kolkata' );
+			$date = ( new \DateTimeImmutable( $created ) )->setTimezone( $zone );
+		} catch ( \Throwable $error ) {
+			throw new \RuntimeException( 'order_date' );
+		}
+		if ( ! preg_match( '/^[1-9][0-9]{0,3}$/D', $mapping['duration'] ?? '' ) ) {
+			throw new \RuntimeException( 'offer_duration' );
+		}
+		return array( $date->format( 'Y-m-d' ), $date->modify( '+' . (int) $mapping['duration'] . ' days' )->format( 'Y-m-d' ) );
+	}
+
+	private static function save( string $key, array &$job ): void {
+		$job['updated_at'] = time();
+		if ( ! update_option( $key, $job, false ) ) {
+			wp_cache_delete( $key, 'options' );
+			if ( get_option( $key ) !== $job ) {
+				throw new \RuntimeException( 'queue_write' );
+			}
+		}
+	}
+
+	public static function process( string $key ): void {
+		if ( ! Config::enrolment_processing() || 0 !== strpos( $key, self::JOB_PREFIX ) ) {
+			return;
+		}
+		$job_hash = substr( $key, strlen( self::JOB_PREFIX ) );
+		if ( ! preg_match( '/^[a-f0-9]{64}$/D', $job_hash ) ) {
+			return;
+		}
+		$order_lock = 'order_' . $job_hash;
+		if ( ! self::lock( $order_lock, 0 ) ) {
+			wp_schedule_single_event( time() + 30, self::WORKER, array( $key ) );
+			return;
+		}
+		try {
+			wp_cache_delete( $key, 'options' );
+			$job = get_option( $key, null );
+			if ( ! is_array( $job ) || in_array( $job['status'], array( 'completed', 'quarantined', 'manual_review' ), true ) ) {
+				return;
+			}
+			if ( 'sending' === ( $job['notification'] ?? '' ) ) {
+				$job['status'] = 'manual_review';
+				$job['notification'] = 'uncertain';
+				$job['error'] = 'notification_uncertain';
+				self::save( $key, $job );
+				return;
+			}
+			$job['status'] = 'processing';
+			++$job['attempts'];
+			$job['error'] = null;
+			self::save( $key, $job );
+			$order = self::order( $job );
+			self::transaction( $job, $order );
+			self::contact( $job );
+			$resolved = self::record_items( $order, $job );
+			$order_minor = self::minor( $order->amount ?? null );
+			if ( null === $order_minor || $order_minor !== $resolved['total_minor']
+				|| ( null !== $job['webhook_amount_minor'] && $job['webhook_amount_minor'] !== $order_minor ) ) {
+				throw new \RuntimeException( 'payment_allocation' );
+			}
+			if ( ! $job['items'] ) {
+				$job['items'] = $resolved['items'];
+				self::save( $key, $job );
+			} elseif ( array_column( $job['items'], 'line_id' ) !== array_column( $resolved['items'], 'line_id' ) ) {
+				throw new \RuntimeException( 'order_changed' );
+			}
+			$records = self::existing_records( $job );
+			$mappings = Mappings::all();
+			foreach ( $job['items'] as &$item ) {
+				if ( ! isset( $mappings[ $item['course_key'] ] ) || ! Mappings::valid( $mappings[ $item['course_key'] ] ) ) {
+					throw new \RuntimeException( 'unknown_mapping' );
+				}
+				$mapping = $mappings[ $item['course_key'] ];
+				foreach ( $records as $record ) {
+					$props = $record->properties;
+					if ( ( $props->payment_reference_id ?? null ) === $job['transaction_id']
+						&& ( $props->course_name ?? null ) === $mapping['enum'] ) {
+						$item['grant'] = $item['record'] = $item['association'] = 'complete';
+						$item['record_id'] = $record->id;
+						break;
+					}
+				}
+				self::line( $key, $job, $item, $mapping, $order, $records );
+				self::save( $key, $job );
+			}
+			unset( $item );
+			if ( ! self::notify_internal( $key, $job ) ) {
+				return;
+			}
+			$job['status'] = 'completed';
+			$job['error'] = null;
+			self::save( $key, $job );
+		} catch ( \Throwable $error ) {
+			$reason = preg_match( '/^[a-z_]{3,48}$/D', $error->getMessage() ) ? $error->getMessage() : 'processing_error';
+			$terminal = in_array( $reason, array(
+				'order_authority', 'transaction_authority', 'transaction_missing', 'payment_amount',
+				'payment_mode', 'contact_identity', 'order_items', 'order_line', 'unknown_mapping',
+				'ambiguous_mapping', 'payment_allocation', 'order_changed', 'webhook_contract',
+				'webhook_metadata', 'identity_conflict', 'duplicate_purchase', 'already_enrolled',
+				'record_conflict', 'amount_overflow', 'ambiguous_transaction',
+			), true );
+			wp_cache_delete( $key, 'options' );
+			$job = get_option( $key, array() );
+			if ( ! is_array( $job ) ) {
+				return;
+			}
+			foreach ( $job['items'] ?? array() as &$failed_item ) {
+				if ( 'complete' !== ( $failed_item['grant'] ?? '' ) || 'complete' !== ( $failed_item['record'] ?? '' )
+					|| 'complete' !== ( $failed_item['association'] ?? '' ) || 'complete' !== ( $failed_item['tags'] ?? '' ) ) {
+					$failed_item['error'] = $reason;
+				}
+			}
+			unset( $failed_item );
+			$job['status'] = $terminal ? 'quarantined' : ( $job['attempts'] >= self::MAX_ATTEMPTS ? 'failed' : 'retry_wait' );
+			$job['error'] = $reason;
+			try {
+				self::save( $key, $job );
+			} catch ( \Throwable $ignored ) {
+				return;
+			}
+			if ( 'retry_wait' === $job['status'] ) {
+				$delays = array( 60, 300, 900, 3600 );
+				wp_schedule_single_event( time() + $delays[ min( count( $delays ) - 1, max( 0, $job['attempts'] - 1 ) ) ], self::WORKER, array( $key ) );
+			}
+		} finally {
+			self::unlock( $order_lock );
+		}
+	}
+
+	private static function notify_internal( string $key, array &$job ): bool {
+		if ( ! defined( 'OAC_COMMERCE_INTERNAL_NOTIFICATION_WORKFLOW_ID' ) ) {
+			$job['notification'] = 'not_configured';
+			self::save( $key, $job );
+			return true;
+		}
+		$workflow = OAC_COMMERCE_INTERNAL_NOTIFICATION_WORKFLOW_ID;
+		if ( ! is_string( $workflow ) || ! preg_match( '/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iD', $workflow ) ) {
+			$job['status'] = 'manual_review';
+			$job['notification'] = 'invalid_configuration';
+			$job['error'] = 'notification_configuration';
+			self::save( $key, $job );
+			return false;
+		}
+		if ( 'sent' === ( $job['notification'] ?? '' ) ) {
+			return true;
+		}
+		$job['notification'] = 'sending';
+		self::save( $key, $job );
+		try {
+			$result = self::write(
+				'/contacts/' . rawurlencode( $job['contact_id'] ) . '/workflow/' . rawurlencode( $workflow ),
+				'2021-07-28', 'POST', array()
+			);
+			if ( 'conflict' === $result || ! is_object( $result ) ) {
+				throw new \RuntimeException( 'notification_uncertain' );
+			}
+			$job['notification'] = 'sent';
+			self::save( $key, $job );
+			return true;
+		} catch ( \Throwable $error ) {
+			$job['status'] = 'manual_review';
+			$job['notification'] = 'uncertain';
+			$job['error'] = 'notification_uncertain';
+			self::save( $key, $job );
+			return false;
+		}
+	}
+
+	private static function line( string $key, array &$job, array &$item, array $mapping, object $order, array $records ): void {
+		$line_lock = 'contact_course_' . hash( 'sha256', $job['location_id'] . '|' . $job['contact_id'] . '|' . $mapping['lms'] );
+		if ( ! self::lock( $line_lock, 0 ) ) {
+			throw new \RuntimeException( 'concurrent_course' );
+		}
+		try {
+			if ( in_array( $item['grant'], array( 'pending', 'sending', 'uncertain' ), true ) ) {
+				foreach ( $records as $record ) {
+					if ( ( $record->properties->course_name ?? null ) === $mapping['enum'] ) {
+						throw new \RuntimeException( 'duplicate_purchase' );
+					}
+				}
+				if ( self::lms_enrolled( $mapping['lms'], $job['contact_id'], $job['location_id'] ) ) {
+					throw new \RuntimeException( 'duplicate_purchase' );
+				}
+				$item['grant'] = 'sending';
+				self::save( $key, $job );
+				$grant = self::write(
+					'/courses/enrollments?' . http_build_query( array( 'locationId' => $job['location_id'] ), '', '&', PHP_QUERY_RFC3986 ),
+					'v3', 'POST', array( 'contactId' => $job['contact_id'], 'offerId' => $mapping['offer'] )
+				);
+				if ( 'conflict' === $grant || ! is_object( $grant ) || true === ( $grant->alreadyEnrolled ?? false ) ) {
+					throw new \RuntimeException( 'already_enrolled' );
+				}
+				if ( true !== ( $grant->success ?? null ) && false !== ( $grant->alreadyEnrolled ?? null ) && ! isset( $grant->enrollment ) ) {
+					throw new \RuntimeException( 'grant_response' );
+				}
+				$item['grant'] = 'complete';
+				self::save( $key, $job );
+			}
+			$exists = false;
+			foreach ( $records as $record ) {
+				if ( ( $record->properties->enrolment_id ?? null ) === $item['enrolment_id'] ) {
+					$item['record_id'] = $record->id;
+					$exists = true;
+					break;
+				}
+			}
+			if ( ! $exists && in_array( $item['record'], array( 'pending', 'creating' ), true ) ) {
+				$dates = self::local_dates( $order, $mapping );
+				$body = array(
+					'locationId' => $job['location_id'],
+					'properties' => array(
+						'enrolment_id' => $item['enrolment_id'],
+						'course_name' => $mapping['enum'],
+						'enrolment_date' => $dates[0],
+						'enrolment_status' => 'active',
+						'payment_status' => 'paid',
+						'amount_paid' => array( 'currency' => 'default', 'value' => ( $item['amount_minor'] % 100
+							? (float) sprintf( '%d.%02d', intdiv( $item['amount_minor'], 100 ), $item['amount_minor'] % 100 )
+							: intdiv( $item['amount_minor'], 100 ) ) ),
+						'payment_reference_id' => $job['transaction_id'],
+						'access_expiration_date' => $dates[1],
+					),
+				);
+				$item['record'] = 'creating';
+				self::save( $key, $job );
+				$response = self::write( '/objects/' . self::OBJECT . '/records', 'v3', 'POST', $body );
+				if ( 'conflict' === $response ) {
+					throw new \RuntimeException( 'record_conflict' );
+				}
+				$record = is_object( $response ) ? ( $response->record ?? null ) : null;
+				$record_id = is_object( $record ) ? ( $record->id ?? $record->_id ?? null ) : null;
+				if ( ! self::id( $record_id ) ) {
+					throw new \RuntimeException( 'record_response' );
+				}
+				$item['record_id'] = $record_id;
+				self::save( $key, $job );
+			}
+			$item['record'] = 'complete';
+			self::save( $key, $job );
+			if ( in_array( $item['association'], array( 'pending', 'linking' ), true ) ) {
+				$body = array(
+					'locationId' => $job['location_id'], 'associationId' => self::ASSOCIATION,
+					'firstRecordId' => $job['contact_id'], 'secondRecordId' => $item['record_id'],
+				);
+				$item['association'] = 'linking';
+				self::save( $key, $job );
+				$response = self::write( '/associations/relations', 'v3', 'POST', $body );
+				if ( 'conflict' === $response ) {
+					$relations = self::existing_records( $job );
+					$linked = false;
+					foreach ( $relations as $record ) {
+						$linked = $linked || $item['record_id'] === $record->id;
+					}
+					if ( ! $linked ) {
+						throw new \RuntimeException( 'association_conflict' );
+					}
+				}
+				$item['association'] = 'complete';
+				self::save( $key, $job );
+			}
+			$updated = self::contact( $job );
+			$tags = array_values( array_unique( array_merge( (array) ( $updated->tags ?? array() ),
+				array( 'oac-student', 'oac-customer' ), '' !== $mapping['tag'] ? array( $mapping['tag'] ) : array() ) ) );
+			sort( $tags );
+			if ( 'customer' !== strtolower( (string) ( $updated->type ?? '' ) )
+				|| array_diff( array( 'oac-student', 'oac-customer' ), (array) ( $updated->tags ?? array() ) )
+				|| ( '' !== $mapping['tag'] && ! in_array( $mapping['tag'], (array) ( $updated->tags ?? array() ), true ) ) ) {
+				$item['tags'] = 'updating';
+				self::save( $key, $job );
+				$result = self::write( '/contacts/' . rawurlencode( $job['contact_id'] ), '2021-07-28', 'PUT', array(
+					'locationId' => $job['location_id'], 'type' => 'customer', 'tags' => $tags,
+				) );
+				if ( 'conflict' === $result ) {
+					$retry = self::contact( $job );
+					if ( 'customer' !== strtolower( (string) ( $retry->type ?? '' ) )
+						|| array_diff( array( 'oac-student', 'oac-customer' ), (array) ( $retry->tags ?? array() ) ) ) {
+						throw new \RuntimeException( 'contact_update' );
+					}
+				}
+			}
+			$item['tags'] = 'complete';
+			$item['error'] = null;
+			self::save( $key, $job );
+		} finally {
+			self::unlock( $line_lock );
+		}
+	}
+
+	public static function retry( string $job_id ): bool {
+		if ( ! current_user_can( 'manage_options' ) || ! Config::enrolment_processing()
+			|| ! preg_match( '/^[a-f0-9]{32}$/D', $job_id ) ) {
+			return false;
+		}
+		foreach ( (array) get_option( self::INDEX, array() ) as $key ) {
+			$job = get_option( $key, null );
+			if ( is_array( $job ) && hash_equals( $job_id, $job['id'] ?? '' ) && 'failed' === ( $job['status'] ?? '' )
+				&& ( $job['attempts'] ?? self::MAX_ATTEMPTS ) < self::MAX_ATTEMPTS + 1 ) {
+				$job['status'] = 'queued';
+				$job['error'] = null;
+				update_option( $key, $job, false );
+				wp_schedule_single_event( time() + 5, self::WORKER, array( $key ) );
+				return true;
+			}
+		}
+		return false;
+	}
+
+	public static function diagnostics(): array {
+		if ( ! Config::staging() || ! current_user_can( 'manage_options' ) ) {
+			return array();
+		}
+		$jobs = array();
+		foreach ( (array) get_option( self::INDEX, array() ) as $key ) {
+			$job = get_option( $key, null );
+			if ( ! is_array( $job ) ) {
+				continue;
+			}
+			$items = array();
+			foreach ( (array) $job['items'] as $item ) {
+				$items[] = array_intersect_key( $item, array_flip( array(
+					'course_key', 'line_id', 'grant', 'record', 'association', 'tags', 'error',
+				) ) );
+			}
+			$jobs[] = array(
+				'id' => $job['id'], 'order_id' => $job['order_id'], 'transaction_id' => $job['transaction_id'],
+				'status' => $job['status'], 'attempts' => $job['attempts'], 'error' => $job['error'],
+				'created_at' => $job['created_at'], 'notification' => $job['notification'] ?? 'not_configured',
+				'items' => $items, 'retryable' => 'failed' === $job['status'],
+			);
+		}
+		return $jobs;
+	}
+
+	public static function register_routes(): void {
+		register_rest_route( Rest::NS, '/diagnostics/enrolments/(?P<id>[a-f0-9]{32})/retry', array(
+			'methods' => 'POST', 'permission_callback' => array( Rest::class, 'permission' ),
+			'callback' => static function ( $request ) {
+				$id = $request->get_url_params()['id'] ?? '';
+				return self::retry( $id )
+					? array( 'result' => 'retry_scheduled' )
+					: new \WP_Error( 'oac_retry_blocked', 'This failed enrolment cannot be retried.', array( 'status' => 409 ) );
+			},
+		) );
+	}
+
+	public static function reconcile(): void {
+		if ( ! Config::enrolment_processing() ) {
+			return;
+		}
+		if ( ! self::lock( 'reconciliation', 0 ) ) {
+			return;
+		}
+		try {
+			self::reconcile_locked();
+		} finally {
+			self::unlock( 'reconciliation' );
+		}
+	}
+
+	private static function reconcile_locked(): void {
+		$start = strtotime( OAC_COMMERCE_ENROLMENT_START_AT );
+		if ( false === $start ) {
+			return;
+		}
+		$option = 'oac_enrolment_reconcile_' . hash( 'sha256', serialize( Config::ids() ) );
+		$state = get_option( $option, array( 'watermark' => $start, 'offset' => 0, 'upper' => 0 ) );
+		if ( ! is_array( $state ) || ( $state['watermark'] ?? 0 ) < $start ) {
+			$state = array( 'watermark' => $start, 'offset' => 0, 'upper' => 0 );
+		}
+		if ( 0 === $state['upper'] ) {
+			$state['upper'] = time();
+			$state['offset'] = 0;
+		}
+		for ( $page_count = 0; $page_count < 5; ++$page_count ) {
+			$query = http_build_query( array(
+				'altId' => Config::ids()['location_id'], 'altType' => 'location',
+				'limit' => 10, 'offset' => $state['offset'],
+			), '', '&', PHP_QUERY_RFC3986 );
+			try {
+				$page = self::api( '/payments/orders?' . $query, '2021-07-28' );
+			} catch ( \Throwable $error ) {
+				$state['last_error'] = self::safe_error( $error );
+				$state['last_at'] = time();
+				update_option( $option, $state, false );
+				return;
+			}
+			$list = $page->data ?? null;
+			$count = $page->totalCount ?? null;
+			if ( ! is_array( $list ) || count( $list ) > 10 || ! is_int( $count ) || $count < 0 ) {
+				$state['last_error'] = 'reconciliation_pagination';
+				$state['last_at'] = time();
+				update_option( $option, $state, false );
+				return;
+			}
+			foreach ( $list as $order ) {
+				$created = is_object( $order ) && is_string( $order->createdAt ?? null ) ? strtotime( $order->createdAt ) : false;
+				if ( false === $created || $created < max( $start, $state['watermark'] - 86400 ) || $created > $state['upper']
+					|| 'completed' !== strtolower( (string) ( $order->status ?? '' ) )
+					|| 'paid' !== strtolower( (string) ( $order->paymentStatus ?? '' ) )
+					|| ! self::id( $order->_id ?? null ) || ! self::id( $order->contactId ?? null ) ) {
+					continue;
+				}
+				try {
+					$transactions = self::transaction_candidates( $order->_id, Config::ids()['location_id'] );
+					if ( 1 !== count( $transactions ) ) {
+						$state['reviews'][ $order->_id ] = 'ambiguous_transaction';
+						continue;
+					}
+					self::enqueue_ids( array(
+						'location_id' => Config::ids()['location_id'], 'order_id' => $order->_id,
+						'contact_id' => $order->contactId, 'transaction_id' => $transactions[0],
+					), 'reconciliation' );
+				} catch ( \Throwable $error ) {
+					$state['reviews'][ $order->_id ] = self::safe_error( $error );
+					continue;
+				}
+			}
+			$state['offset'] += count( $list );
+			if ( $state['offset'] >= $count ) {
+				$state['watermark'] = $state['upper'];
+				$state['upper'] = 0;
+				$state['offset'] = 0;
+				break;
+			}
+			if ( ! $list ) {
+				$state['last_error'] = 'reconciliation_pagination';
+				$state['last_at'] = time();
+				update_option( $option, $state, false );
+				return;
+			}
+		}
+		$state['reviews'] = array_slice( (array) ( $state['reviews'] ?? array() ), -50, null, true );
+		$state['last_at'] = time();
+		$state['last_error'] = null;
+		update_option( $option, $state, false );
+	}
+
+	private static function safe_error( \Throwable $error ): string {
+		return preg_match( '/^[a-z_]{3,48}$/D', $error->getMessage() ) ? $error->getMessage() : 'reconciliation_error';
+	}
+
+	public static function reconciliation_diagnostics(): array {
+		if ( ! Config::staging() || ! current_user_can( 'manage_options' ) ) {
+			return array();
+		}
+		$option = 'oac_enrolment_reconcile_' . hash( 'sha256', serialize( Config::ids() ) );
+		$state = get_option( $option, array() );
+		return array(
+			'enabled' => Config::enrolment_processing(),
+			'watermark' => $state['watermark'] ?? null,
+			'last_at' => $state['last_at'] ?? null,
+			'last_error' => $state['last_error'] ?? null,
+			'manual_review_orders' => (array) ( $state['reviews'] ?? array() ),
+		);
+	}
+
+	private static function transaction_candidates( string $order, string $location ): array {
+		$ids = array();
+		$total = null;
+		$seen = array();
+		for ( $offset = 0; $offset < 1000; $offset += 10 ) {
+			$query = http_build_query( array(
+				'altId' => $location, 'altType' => 'location', 'entityId' => $order, 'limit' => 10, 'offset' => $offset,
+			), '', '&', PHP_QUERY_RFC3986 );
+			$page = self::api( '/payments/transactions?' . $query, 'v3' );
+			$list = $page->data ?? $page->transactions ?? null;
+			$count = $page->totalCount ?? $page->total ?? null;
+			if ( ! is_array( $list ) || count( $list ) > 10 || ! is_int( $count )
+				|| ( null !== $total && $total !== $count ) || ( ! $list && $offset < $count ) ) {
+				throw new \RuntimeException( 'transaction_pagination' );
+			}
+			$total = $count;
+			foreach ( $list as $transaction ) {
+				if ( ! is_object( $transaction ) || ! self::id( $transaction->_id ?? null ) || isset( $seen[ $transaction->_id ] ) ) {
+					throw new \RuntimeException( 'transaction_pagination' );
+				}
+				$seen[ $transaction->_id ] = true;
+				if ( 'succeeded' === strtolower( (string) ( $transaction->status ?? '' ) )
+					&& 'order' === strtolower( (string) ( $transaction->entityType ?? '' ) )
+					&& $order === ( $transaction->entityId ?? null ) ) {
+					$ids[] = $transaction->_id;
+				}
+			}
+			if ( count( $seen ) >= $total ) {
+				break;
+			}
+		}
+		if ( null === $total || count( $seen ) !== $total ) {
+			throw new \RuntimeException( 'transaction_pagination' );
+		}
+		return array_values( array_unique( $ids ) );
+	}
+}

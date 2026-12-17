@@ -20,6 +20,31 @@ final class Config {
 		return self::staging() && defined( 'OAC_COMMERCE_WEBHOOK_DIAGNOSTICS' ) && true === OAC_COMMERCE_WEBHOOK_DIAGNOSTICS;
 	}
 
+	public static function webhook_receiver_enabled(): bool {
+		return self::staging() && ( self::webhook_diagnostics() || self::enrolment_processing() );
+	}
+
+	public static function enrolment_processing(): bool {
+		return self::staging()
+			&& defined( 'OAC_COMMERCE_ENROLMENT_ENABLED' ) && true === OAC_COMMERCE_ENROLMENT_ENABLED
+			&& defined( 'OAC_COMMERCE_TEST_ENROLMENT_ENABLED' ) && true === OAC_COMMERCE_TEST_ENROLMENT_ENABLED
+			&& defined( 'OAC_COMMERCE_ENROLMENT_START_AT' ) && is_string( OAC_COMMERCE_ENROLMENT_START_AT )
+			&& self::valid_processing_start( OAC_COMMERCE_ENROLMENT_START_AT );
+	}
+
+	private static function valid_processing_start( string $value ): bool {
+		if ( ! preg_match( '/^(\d{4})-(\d\d)-(\d\d)T([01]\d|2[0-3]):([0-5]\d):([0-5]\d)(?:Z|[+-](?:0\d|1[0-4]):[0-5]\d)$/D', $value, $parts )
+			|| ! checkdate( (int) $parts[2], (int) $parts[3], (int) $parts[1] ) ) {
+			return false;
+		}
+		try {
+			new \DateTimeImmutable( $value );
+			return true;
+		} catch ( \Throwable $error ) {
+			return false;
+		}
+	}
+
 	public static function webhook_configured(): bool {
 		return defined( 'OAC_COMMERCE_WEBHOOK_SECRET' ) && is_string( OAC_COMMERCE_WEBHOOK_SECRET )
 			&& 1 === preg_match( '/^[!-~]{1,512}$/D', OAC_COMMERCE_WEBHOOK_SECRET )

@@ -28,7 +28,7 @@ final class Payment_Webhook {
 	}
 
 	public static function permission( $request ) {
-		if ( ! Config::webhook_diagnostics() ) {
+		if ( ! Config::webhook_receiver_enabled() ) {
 			return self::error( 'disabled', 403 );
 		}
 		if ( 'POST' !== $request->get_method() || 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' ) ) {
@@ -106,8 +106,11 @@ final class Payment_Webhook {
 		if ( ! self::inspect( $payload, '$', '', true, $location, $event ) ) {
 			return self::invalid( 'location_mismatch', 422 );
 		}
-		if ( ! self::store( $event ) ) {
+		if ( Config::webhook_diagnostics() && ! self::store( $event ) ) {
 			return self::error( 'storage', 503 );
+		}
+		if ( Config::enrolment_processing() && ! Enrolment_Processor::enqueue_webhook( $payload ) ) {
+			return self::error( 'queue', 503 );
 		}
 		return new \WP_REST_Response( array( 'diagnostic_event_id' => $event['id'] ), 200, array( 'Cache-Control' => 'no-store' ) );
 	}
@@ -259,8 +262,11 @@ final class Payment_Webhook {
 			'endpoint' => rest_url( Rest::NS . self::PATH ),
 			'configured' => Config::webhook_configured(),
 			'enabled' => Config::webhook_diagnostics(),
-			'enrolment_writes_enabled' => false,
-			'enrolment_gate' => 'Awaiting real webhook payload verification and explicit approval',
+			'processing_enabled' => Config::enrolment_processing(),
+			'enrolment_writes_enabled' => Config::enrolment_processing(),
+			'enrolment_gate' => Config::enrolment_processing() ? 'Staging test processing enabled' : 'Disabled: configure staging test processing and start boundary',
+			'jobs' => Enrolment_Processor::diagnostics(),
+			'reconciliation' => Enrolment_Processor::reconciliation_diagnostics(),
 			'last' => $last,
 			'events' => $events,
 		);

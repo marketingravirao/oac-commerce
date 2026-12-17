@@ -4,7 +4,7 @@ namespace OAC\Commerce;
 if ( 'cli' !== PHP_SAPI || defined( 'ABSPATH' ) || defined( 'OAC_COMMERCE_WEBHOOK_SECRET' ) || defined( 'OAC_GHL_TOKEN' ) ) exit( 1 );
 define( 'ABSPATH', __DIR__ );
 const VERSION = 'fixture';
-foreach ( array( 'config', 'enrolment', 'ghl-api', 'mappings', 'catalogue', 'operations', 'payment-webhook', 'rest' ) as $module ) {
+foreach ( array( 'config', 'enrolment', 'ghl-api', 'mappings', 'catalogue', 'operations', 'enrolment-processor', 'payment-webhook', 'rest' ) as $module ) {
 	require __DIR__ . '/../includes/class-' . $module . '.php';
 }
 class Failure {
@@ -165,7 +165,7 @@ check( 'ct_42' === $event['identifiers']['$.contact.id'] && 'cust_88' === $event
 check( 'string' === $event['structure']['$.customData.payment_amount'] && '1099.00' === $event['metadata']['$.customData.payment_amount'], 'preserve amount type and value' );
 check( 'payment_received' === $event['metadata']['$.customData.event_type'], 'capture configured event type' );
 check( 'Razorpay' === $event['metadata']['$.custom_fields[0].value(payment_gateway)'], 'capture named custom field safely' );
-check( false === $diag['enrolment_writes_enabled'] && false !== strpos( $diag['enrolment_gate'], 'payload verification' ), 'enrolment remains gated' );
+check( false === $diag['enrolment_writes_enabled'] && false !== strpos( $diag['enrolment_gate'], 'Disabled' ), 'enrolment remains gated' );
 $serialized = serialize( array( $cache, $one, $two, $diag ) );
 foreach ( array( $api, $secret, 'person@example.test', '5551234567', 'private_', '4111111111111111' ) as $sensitive ) {
 	check( ! str_contains( $serialized, $sensitive ), 'redaction failure' );

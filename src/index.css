@@ -435,3 +435,5 @@
 	border: 1px solid var(--edge);
 	border-radius: 8px;
 }
+#oac-admin .enrolment-jobs { display: grid; gap: 12px; }
+#oac-admin .enrolment-item { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--edge); }

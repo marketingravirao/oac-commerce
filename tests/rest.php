@@ -78,7 +78,7 @@ Admin::enqueue( 'screen_oac-dashboard' );
 verify( 1 === count( $scripts ) && 1 === count( $styles ) && false === strpos( $inline, $credential ), 'scoped assets' );
 verify( isset( $routes['POST /webhooks/payment'] ), 'server webhook registered' );
 unset( $routes['POST /webhooks/payment'] );
-verify( 13 === count( $routes ), 'all admin REST operations' );
+verify( 14 === count( $routes ), 'admin routes and safe enrolment retry endpoint' );
 foreach ( $routes as $route => $definition ) {
 	$user = 0;
 	verify( status_is( send_request( $route ), 401 ), 'guest ' . $route );

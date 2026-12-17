@@ -126,12 +126,63 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 				<Facts items={{
 					'Webhook secret': <Badge good={hook.configured}>{hook.configured ? 'Configured' : 'Missing or invalid'}</Badge>,
 					'Diagnostic mode': hook.enabled ? 'On' : 'Off',
-					'Enrolment processing': hook.enrolment_writes_enabled ? 'Enabled' : 'Disabled — awaiting payload verification and approval',
+					'Enrolment processing': hook.enrolment_writes_enabled ? 'Enabled — staging test mode' : 'Disabled — staging feature gate is not satisfied',
 					'Last received': date(hook.last?.at),
 					Authentication: hook.last?.authentication || 'No request',
 					Validation: [hook.last?.validation, hook.last?.location && 'Location ' + hook.last.location.toLowerCase()].filter(Boolean).join(' · ') || 'No request',
 				}} />
-				<small>Latest 10 accepted deliveries · 24-hour retention · Captures only; no payment or enrolment actions</small>
+				<small>
+					Latest 10 accepted deliveries · 24-hour retention ·
+					{hook.processing_enabled ? ' staging test enrolment processing enabled' : ' diagnostics only; no GHL writes'}
+				</small>
+				{hook.jobs?.length > 0 && (
+					<div className="enrolment-jobs">
+						<h3>Enrolment processing</h3>
+						{hook.jobs.map((job) => (
+							<Card key={job.id} title={'Order ' + job.order_id} icon={Activity}>
+								<Facts items={{
+									'Transaction': job.transaction_id,
+									'Status': job.status,
+									'Attempts': job.attempts,
+									'Last error': job.error || 'None',
+									'Internal notification': job.notification || 'Not configured',
+								}} />
+								{job.items.map((item) => (
+									<div className="enrolment-item" key={item.line_id}>
+										<strong>{item.course_key}</strong>
+										<small>Line {item.line_id} · grant {item.grant} · record {item.record} · association {item.association} · tags {item.tags}</small>
+									</div>
+								))}
+								{job.retryable && (
+									<Button disabled={busy} onClick={() => run(
+										'diagnostics/enrolments/' + job.id + '/retry',
+										'POST',
+										{},
+										'Enrolment retry scheduled.',
+									)}>Retry failed processing</Button>
+								)}
+							</Card>
+						))}
+					</div>
+				)}
+				{hook.reconciliation && (
+					<Card title="Missed-payment reconciliation" icon={Database}>
+						<Facts items={{
+							'Status': hook.reconciliation.enabled ? 'Enabled' : 'Disabled',
+							'Watermark': date(hook.reconciliation.watermark),
+							'Last run': date(hook.reconciliation.last_at),
+							'Last error': hook.reconciliation.last_error || 'None',
+						}} />
+						{Object.keys(hook.reconciliation.manual_review_orders || {}).length > 0 && (
+							<details>
+								<summary>Orders requiring manual review</summary>
+								{Object.entries(hook.reconciliation.manual_review_orders).map(([order, reason]) => (
+									<p key={order}><code>{order}</code> · {reason}</p>
+								))}
+							</details>
+						)}
+					</Card>
+				)}
 				<div className="line">
 					<Button disabled={busy || loading} onClick={reload}>{loading ? 'Refreshing…' : 'Refresh'}</Button>
 					{hook.last && (confirming ? (

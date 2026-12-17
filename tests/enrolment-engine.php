@@ -1,0 +1,417 @@
+<?php
+namespace OAC\Commerce;
+
+if ( 'cli' !== PHP_SAPI || defined( 'ABSPATH' ) ) {
+	exit( 1 );
+}
+define( 'ABSPATH', __DIR__ );
+define( 'OAC_GHL_TOKEN', 'engine_fixture_token_only' );
+define( 'OAC_COMMERCE_ENROLMENT_ENABLED', true );
+define( 'OAC_COMMERCE_TEST_ENROLMENT_ENABLED', true );
+define( 'OAC_COMMERCE_ENROLMENT_START_AT', '2026-12-17T00:00:00+00:00' );
+define( 'OAC_COMMERCE_INTERNAL_NOTIFICATION_WORKFLOW_ID', '33333333-4444-4555-8666-777777777777' );
+
+class Catalogue {
+	public static function syncing() { return false; }
+}
+class Database {
+	public $options = 'engine_fixture_options';
+	public $busy = false;
+	public function prepare( $query, $name, $wait = null ) { return $query; }
+	public function get_var( $query ) {
+		if ( false !== strpos( $query, 'RELEASE_LOCK' ) ) return 1;
+		return $this->busy ? 0 : 1;
+	}
+}
+class Fixture {
+	public static $order;
+	public static $transaction;
+	public static $contact;
+	public static $enrolments = array();
+	public static $records = array();
+	public static $relations = array();
+	public static $writes = array();
+	public static $fail = array();
+	public static $orders = array();
+	public static $notifications = 0;
+
+	public static function reset( array $items = array() ): void {
+		$amount = array_sum( array_column( $items, 'amount_minor' ) );
+		$order_items = array();
+		foreach ( $items as $item ) {
+			$order_items[] = (object) array(
+				'product' => (object) array( '_id' => $item['product'] ),
+				'price' => (object) array( '_id' => $item['price'], 'amount' => $item['amount_minor'] / 100 ),
+				'qty' => 1, 'lineItemId' => $item['line'],
+			);
+		}
+		self::$order = (object) array(
+			'_id' => 'order123', 'locationId' => 'x31fkxV6KjWe48HYdq6S',
+			'altId' => 'x31fkxV6KjWe48HYdq6S', 'altType' => 'location',
+			'contactId' => 'contact123', 'status' => 'completed', 'paymentStatus' => 'paid',
+			'currency' => 'INR', 'amount' => $amount / 100, 'items' => $order_items,
+			'createdAt' => '2026-12-17T06:00:00+00:00', 'liveMode' => false,
+			'markAsTest' => false, 'providerAccountId' => 'rzp_test_fixture', 'provider' => 'Razorpay',
+		);
+		self::$transaction = (object) array(
+			'_id' => 'trans123', 'status' => 'succeeded', 'entityType' => 'order',
+			'entityId' => 'order123', 'currency' => 'INR', 'amount' => $amount / 100,
+			'amountRefunded' => 0, 'liveMode' => false, 'markAsTest' => false,
+			'providerAccountId' => 'rzp_test_fixture', 'provider' => 'Razorpay',
+		);
+		self::$contact = (object) array(
+			'id' => 'contact123', 'locationId' => 'x31fkxV6KjWe48HYdq6S',
+			'type' => 'lead', 'tags' => array( 'unrelated-tag' ),
+		);
+		self::$enrolments = array();
+		self::$records = array();
+		self::$relations = array();
+		self::$writes = array();
+		self::$fail = array();
+		self::$orders = array();
+		self::$notifications = 0;
+	}
+
+	public static function transport( string $url, array $args ) {
+		$path = parse_url( $url, PHP_URL_PATH );
+		$query = array();
+		parse_str( (string) parse_url( $url, PHP_URL_QUERY ), $query );
+		$version = $args['headers']['Version'] ?? '';
+		if ( 0 !== strpos( $url, 'https://services.leadconnectorhq.com/' )
+			|| 'Bearer engine_fixture_token_only' !== ( $args['headers']['Authorization'] ?? '' )
+			|| 0 !== $args['redirection'] || true !== $args['sslverify'] ) {
+			throw new \RuntimeException( 'Unsafe API transport' );
+		}
+		if ( 'GET' === ( $args['method'] ?? 'GET' ) ) {
+			if ( preg_match( '~^/payments/orders/[^/]+$~', $path ) ) {
+				if ( ! empty( self::$fail['order_timeout'] ) ) {
+					self::$fail['order_timeout'] = false;
+					return new \Exception( 'timeout' );
+				}
+				if ( '2021-07-28' !== $version || 'location' !== ( $query['altType'] ?? '' ) ) return self::response( 400, array() );
+				return self::response( 200, array( 'order' => self::$order ) );
+			}
+			if ( '/payments/transactions' === $path ) {
+				if ( 'v3' !== $version || self::$transaction->entityId !== ( $query['entityId'] ?? '' ) ) return self::response( 400, array() );
+				return self::response( 200, array( 'data' => array( self::$transaction ), 'totalCount' => 1 ) );
+			}
+			if ( '/payments/orders' === $path ) {
+				if ( ! empty( self::$fail['orders_timeout'] ) ) {
+					self::$fail['orders_timeout'] = false;
+					return new \Exception( 'timeout' );
+				}
+				if ( '2021-07-28' !== $version ) return self::response( 400, array() );
+				return self::response( 200, array( 'data' => self::$orders, 'totalCount' => count( self::$orders ) ) );
+			}
+			if ( '/contacts/contact123' === $path ) {
+				return self::response( 200, array( 'contact' => self::$contact ) );
+			}
+			if ( '/associations/relations/contact123' === $path ) {
+				return self::response( 200, array( 'relations' => self::$relations, 'total' => count( self::$relations ) ) );
+			}
+			if ( preg_match( '~^/objects/custom_objects\.course_enrolments/records/([^/]+)$~', $path, $match ) ) {
+				foreach ( self::$records as $record ) {
+					if ( $record->id === rawurldecode( $match[1] ) ) return self::response( 200, array( 'record' => $record ) );
+				}
+				return self::response( 404, array() );
+			}
+			if ( preg_match( '~^/courses/products/([^/]+)/enrollments$~', $path, $match ) ) {
+				$list = array_values( array_filter( self::$enrolments, static function ( $entry ) use ( $match ) {
+					return $match[1] === $entry->productId;
+				} ) );
+				return self::response( 200, array( 'enrollments' => $list, 'nextCursor' => null ) );
+			}
+		}
+		$method = $args['method'] ?? '';
+		$body = json_decode( $args['body'] ?? '{}', true );
+		if ( 'POST' === $method && false !== strpos( $path, '/courses/enrollments' ) ) {
+			self::$writes[] = array( 'grant', $body );
+			if ( ! empty( self::$fail['grant_timeout_after_write'] ) ) {
+				self::$fail['grant_timeout_after_write'] = false;
+				self::$enrolments[] = (object) array( 'productId' => self::product_for_offer( $body['offerId'] ), 'contactId' => 'contact123' );
+				return new \Exception( 'timeout' );
+			}
+			self::$enrolments[] = (object) array( 'productId' => Fixture::product_for_offer( $body['offerId'] ), 'contactId' => $body['contactId'] );
+			return self::response( 200, array( 'success' => true, 'alreadyEnrolled' => false ) );
+		}
+		if ( 'POST' === $method && false !== strpos( $path, '/objects/custom_objects.course_enrolments/records' ) ) {
+			self::$writes[] = array( 'record', $body );
+			if ( ! empty( self::$fail['record'] ) ) {
+				--self::$fail['record'];
+				return self::response( 503, array() );
+			}
+			$record = (object) array(
+				'id' => 'record' . ( count( self::$records ) + 1 ),
+				'locationId' => $body['locationId'], 'properties' => (object) $body['properties'],
+			);
+			self::$records[] = $record;
+			return self::response( 201, array( 'record' => $record ) );
+		}
+		if ( 'POST' === $method && '/associations/relations' === $path ) {
+			self::$writes[] = array( 'association', $body );
+			self::$relations[] = (object) array(
+				'associationId' => $body['associationId'], 'firstRecordId' => $body['firstRecordId'],
+				'secondRecordId' => $body['secondRecordId'], 'locationId' => $body['locationId'],
+			);
+			return self::response( 201, array( 'success' => true ) );
+		}
+		if ( 'PUT' === $method && '/contacts/contact123' === $path ) {
+			self::$writes[] = array( 'contact', $body );
+			self::$contact->type = $body['type'];
+			self::$contact->tags = $body['tags'];
+			return self::response( 200, array( 'success' => true ) );
+		}
+		if ( 'POST' === $method && preg_match( '~^/contacts/contact123/workflow/[^/]+$~', $path ) ) {
+			++self::$notifications;
+			self::$writes[] = array( 'notification', $body );
+			if ( ! empty( self::$fail['notification_timeout'] ) ) {
+				self::$fail['notification_timeout'] = false;
+				return new \Exception( 'timeout after workflow trigger' );
+			}
+			return self::response( 200, array( 'success' => true ) );
+		}
+		throw new \RuntimeException( 'Unexpected fixture API request: ' . $method . ' ' . $path );
+	}
+
+	private static function response( int $status, array $data ) { return array( $status, json_encode( $data, JSON_PRESERVE_ZERO_FRACTION ) ); }
+	private static function product_for_offer( string $offer ): string {
+		foreach ( Mappings::all() as $row ) if ( $row['offer'] === $offer ) return $row['lms'];
+		return 'unknown';
+	}
+}
+
+foreach ( array( 'config', 'enrolment', 'ghl-api', 'mappings', 'enrolment-processor' ) as $module ) {
+	require __DIR__ . '/../includes/class-' . $module . '.php';
+}
+
+$wpdb = new Database();
+$options = array(
+	'home' => 'https://staging.onlineastrologyclasses.com',
+	'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+);
+$row_a = array(
+	'key' => 'course_a', 'name' => 'Course A', 'product' => str_repeat( 'a', 24 ), 'price' => str_repeat( 'b', 24 ),
+	'lms' => '11111111-2222-4333-8444-555555555555', 'offer' => '11111111-2222-4333-8444-666666666666',
+	'duration' => '180', 'tag' => 'oac-course-a', 'enum' => 'course_a', 'post' => '', 'enabled' => true,
+);
+$row_b = array(
+	'key' => 'course_b', 'name' => 'Course B', 'product' => str_repeat( 'c', 24 ), 'price' => str_repeat( 'd', 24 ),
+	'lms' => '22222222-3333-4444-8555-666666666666', 'offer' => '22222222-3333-4444-8555-777777777777',
+	'duration' => '90', 'tag' => 'oac-course-b', 'enum' => 'course_b', 'post' => '', 'enabled' => true,
+);
+$options[ Mappings::option() ] = array( 'course_a' => $row_a, 'course_b' => $row_b );
+$GLOBALS['checks'] = 0;
+$environment = 'staging';
+$_SERVER = array( 'HTTP_HOST' => Config::HOST );
+function check( bool $condition, string $label ): void {
+	if ( ! $condition ) throw new \RuntimeException( $label );
+	++$GLOBALS['checks'];
+}
+function wp_get_environment_type() { return $GLOBALS['environment']; }
+function is_ssl() { return true; }
+function wp_parse_url( $url ) { return parse_url( $url ); }
+function get_option( $key, $default = false ) { return $GLOBALS['options'][ $key ] ?? $default; }
+function update_option( $key, $value, $autoload = false ) {
+	if ( ( $GLOBALS['options'][ $key ] ?? null ) === $value ) return false;
+	$GLOBALS['options'][ $key ] = $value;
+	return true;
+}
+function add_option( $key, $value, $deprecated = '', $autoload = null ) {
+	if ( array_key_exists( $key, $GLOBALS['options'] ) ) return false;
+	$GLOBALS['options'][ $key ] = $value;
+	return true;
+}
+function wp_cache_delete( $key, $group = '' ) {}
+function current_user_can( $cap ) { return 'manage_options' === $cap; }
+function getenv( $name ) { return false; }
+function get_post_type( $id ) { return ''; }
+function get_post_status( $id ) { return ''; }
+function sanitize_text_field( $value ) { return trim( strip_tags( $value ) ); }
+function wp_json_encode( $value ) { return json_encode( $value ); }
+function wp_next_scheduled( $hook ) { return false; }
+function wp_schedule_event( $time, $period, $hook ) {}
+function wp_clear_scheduled_hook( $hook ) {}
+function wp_schedule_single_event( $time, $hook, $args = array() ) { $GLOBALS['scheduled'][] = array( $hook, $args ); return true; }
+function wp_safe_remote_get( $url, $args ) { return Fixture::transport( $url, $args ); }
+function wp_safe_remote_request( $url, $args ) { return Fixture::transport( $url, $args ); }
+function is_wp_error( $value ) { return $value instanceof \Exception; }
+function wp_remote_retrieve_response_code( $response ) { return $response[0]; }
+function wp_remote_retrieve_body( $response ) { return $response[1]; }
+function process_key(): string {
+	foreach ( array_keys( $GLOBALS['options'] ) as $key ) if ( preg_match( '/^oac_enrolment_job_[a-f0-9]{64}$/D', $key ) ) return $key;
+	throw new \RuntimeException( 'Missing persistent job' );
+}
+function job(): array { return get_option( process_key() ); }
+function payload( string $order = 'order123', string $transaction = 'trans123', string $contact = 'contact123' ): object {
+	return json_decode( json_encode( array(
+		'location' => array( 'id' => Config::ids()['location_id'] ), 'contact_id' => $contact,
+		'payment' => array(
+			'customer' => array( 'id' => $contact ), 'order_id' => $order,
+			'transaction_id' => $transaction, 'payment_status' => 'succeeded',
+		),
+		'customData' => array(
+			'event_type' => 'Payment Received', 'transaction_id' => $transaction,
+			'customer_id' => $contact, 'payment_amount' => '12999.00',
+			'currency' => 'INR', 'payment_source' => 'website', 'payment_gateway' => 'Razorpay',
+		),
+	) ) );
+}
+
+Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line001', 'amount_minor' => 1299900 ) ) );
+check( Config::enrolment_processing(), 'explicit staging test gate opens' );
+check( Enrolment_Processor::enqueue_webhook( payload() ), 'enqueue authenticated-contract fixture' );
+$key = process_key();
+$GLOBALS['wpdb']->busy = true;
+Enrolment_Processor::process( $key );
+check( 'queued' === job()['status'], 'concurrent worker rescheduled without processing' );
+$GLOBALS['wpdb']->busy = false;
+Enrolment_Processor::process( $key );
+check( 'completed' === job()['status'] && 1 === count( array_filter( Fixture::$writes, static function ( $write ) { return 'grant' === $write[0]; } ) ), 'single-course processing completes with one LMS grant' );
+check( 'unrelated-tag' !== Fixture::$contact->tags[0] && in_array( 'unrelated-tag', Fixture::$contact->tags, true ), 'preserve unrelated CRM tags' );
+check( 'customer' === Fixture::$contact->type && in_array( 'oac-course-a', Fixture::$contact->tags, true ), 'set customer type and mapped course tag' );
+check( '2027-06-15' === Fixture::$records[0]->properties->access_expiration_date, 'expiry uses mapped 180 days in local timezone' );
+check( 1 === Fixture::$notifications && 'sent' === job()['notification'], 'shared internal notification workflow sent once' );
+$writes = count( Fixture::$writes );
+check( Enrolment_Processor::enqueue_webhook( payload() ), 'duplicate delivery accepted idempotently' );
+Enrolment_Processor::process( $key );
+check( $writes === count( Fixture::$writes ), 'duplicate delivery creates no repeated writes' );
+check( 1 === Fixture::$notifications, 'duplicate delivery does not repeat internal notification' );
+
+$GLOBALS['options'] = array(
+	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+	Mappings::option() => array( 'course_a' => $row_a, 'course_b' => $row_b ),
+);
+Fixture::reset( array(
+	array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line002', 'amount_minor' => 1299900 ),
+	array( 'product' => $row_b['product'], 'price' => $row_b['price'], 'line' => 'line003', 'amount_minor' => 1299900 ),
+) );
+$multi = payload();
+$multi->customData->payment_amount = '25998.00';
+Enrolment_Processor::enqueue_webhook( $multi );
+$key = process_key();
+Enrolment_Processor::process( $key );
+check( 'completed' === job()['status'] && 2 === count( Fixture::$records ), 'multi-course order processed independently' );
+check( 2 === count( array_filter( Fixture::$writes, static function ( $write ) { return 'grant' === $write[0]; } ) ), 'grant one offer per mapped line item' );
+check( '2027-03-17' === Fixture::$records[1]->properties->access_expiration_date, 'per-course offer duration applied' );
+
+$GLOBALS['options'] = array(
+	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+	Mappings::option() => array( 'course_a' => $row_a ),
+);
+Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line004', 'amount_minor' => 1299900 ) ) );
+Fixture::$fail['record'] = 1;
+Enrolment_Processor::enqueue_webhook( payload() );
+$key = process_key();
+Enrolment_Processor::process( $key );
+check( 'retry_wait' === job()['status'] && 'complete' === job()['items'][0]['grant'], 'partial failure checkpoints successful grant' );
+Enrolment_Processor::process( $key );
+check( 'completed' === job()['status'] && 1 === count( array_filter( Fixture::$writes, static function ( $write ) { return 'grant' === $write[0]; } ) ), 'retry resumes without duplicate grant' );
+
+Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line_retry', 'amount_minor' => 1299900 ) ) );
+$GLOBALS['options'] = array(
+	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+	Mappings::option() => array( 'course_a' => $row_a ),
+);
+Fixture::$fail['order_timeout'] = true;
+Enrolment_Processor::enqueue_webhook( payload() );
+$key = process_key();
+Enrolment_Processor::process( $key );
+check( 'retry_wait' === job()['status'] && 0 === count( Fixture::$writes ), 'authoritative API timeout is queued for retry before writes' );
+Enrolment_Processor::process( $key );
+check( 'completed' === job()['status'], 'transient authoritative API timeout recovers' );
+
+Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line_manual', 'amount_minor' => 1299900 ) ) );
+$GLOBALS['options'] = array(
+	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+	Mappings::option() => array( 'course_a' => $row_a ),
+);
+Fixture::$fail['record'] = 5;
+Enrolment_Processor::enqueue_webhook( payload() );
+$key = process_key();
+for ( $attempt = 0; $attempt < 5; ++$attempt ) Enrolment_Processor::process( $key );
+check( 'failed' === job()['status'] && 1 === count( Fixture::$enrolments ), 'bounded automatic attempts retain completed LMS grant' );
+check( Enrolment_Processor::retry( job()['id'] ), 'authorized manual retry schedules failed job' );
+Enrolment_Processor::process( $key );
+check( 'completed' === job()['status'] && 1 === count( Fixture::$enrolments ), 'manual retry resumes without duplicate LMS grant' );
+
+Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line005', 'amount_minor' => 1299900 ) ) );
+Fixture::$fail['grant_timeout_after_write'] = true;
+$GLOBALS['options'] = array(
+	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+	Mappings::option() => array( 'course_a' => $row_a ),
+);
+Enrolment_Processor::enqueue_webhook( payload() );
+$key = process_key();
+Enrolment_Processor::process( $key );
+Enrolment_Processor::process( $key );
+check( 'quarantined' === job()['status'] && 1 === count( Fixture::$writes ), 'ambiguous grant timeout is reviewed without repeating grant' );
+
+$GLOBALS['options'] = array(
+	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+	Mappings::option() => array( 'course_a' => $row_a ),
+);
+Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line008', 'amount_minor' => 1299900 ) ) );
+Fixture::$fail['notification_timeout'] = true;
+Enrolment_Processor::enqueue_webhook( payload() );
+$key = process_key();
+Enrolment_Processor::process( $key );
+Enrolment_Processor::process( $key );
+check( 'manual_review' === job()['status'] && 1 === Fixture::$notifications, 'notification timeout is not blindly redelivered' );
+
+$cases = array(
+	'refund' => static function () { Fixture::$transaction->amountRefunded = 100; },
+	'unknown mapping' => static function () { Fixture::$order->items[0]->product->_id = str_repeat( 'e', 24 ); },
+	'contact mismatch' => static function () { Fixture::$contact->id = 'othercontact'; },
+	'live mismatch' => static function () { Fixture::$transaction->markAsTest = true; },
+	'webhook amount mismatch' => static function () {},
+);
+foreach ( $cases as $label => $change ) {
+	$GLOBALS['options'] = array(
+		'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+		Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+		Mappings::option() => array( 'course_a' => $row_a ),
+	);
+	Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line006', 'amount_minor' => 1299900 ) ) );
+	$change();
+	$event = payload();
+	if ( 'webhook amount mismatch' === $label ) $event->customData->payment_amount = '1.00';
+	Enrolment_Processor::enqueue_webhook( $event );
+	$key = process_key();
+	Enrolment_Processor::process( $key );
+	check( 'quarantined' === job()['status'] && empty( Fixture::$writes ), $label . ' quarantined before writes' );
+}
+
+$GLOBALS['options'] = array(
+	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+	Mappings::option() => array( 'course_a' => $row_a ),
+);
+Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line007', 'amount_minor' => 1299900 ) ) );
+Fixture::$orders = array(
+	(object) array( '_id' => 'oldorder1', 'contactId' => 'contact123', 'createdAt' => '2026-12-16T00:00:00+00:00', 'status' => 'completed', 'paymentStatus' => 'paid' ),
+	(object) array( '_id' => 'neworder1', 'contactId' => 'contact123', 'createdAt' => '2026-12-17T06:00:00+00:00', 'status' => 'completed', 'paymentStatus' => 'paid' ),
+);
+Fixture::$transaction->_id = 'transnew1';
+Fixture::$transaction->entityId = 'neworder1';
+Enrolment_Processor::reconcile();
+$reconciled = array();
+foreach ( (array) get_option( 'oac_enrolment_job_index', array() ) as $job_key ) $reconciled[] = get_option( $job_key );
+check( 1 === count( $reconciled ) && 'neworder1' === $reconciled[0]['order_id'], 'reconciliation respects start boundary and persists missed event' );
+Fixture::$fail['orders_timeout'] = true;
+Enrolment_Processor::reconcile();
+$reconciliation = Enrolment_Processor::reconciliation_diagnostics();
+check( 'transport' === $reconciliation['last_error'], 'reconciliation API failures are surfaced safely' );
+
+$environment = 'production';
+$writes = count( Fixture::$writes );
+check( ! Config::enrolment_processing(), 'production disables processing despite constants' );
+Enrolment_Processor::process( process_key() );
+check( $writes === count( Fixture::$writes ), 'production guard blocks all writes' );
+echo 'PASS: ' . $GLOBALS['checks'] . " enrolment-engine fixture checks.\n";
