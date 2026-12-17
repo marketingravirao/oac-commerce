@@ -27,6 +27,8 @@ const fields = {
 	price: 'GHL payment price ID',
 	lms: 'GHL LMS product ID',
 	offer: 'GHL LMS offer ID',
+	duration: 'Access duration (days)',
+	tag: 'Enrolment tag',
 	enum: 'Verified CRM course enum',
 };
 const blank = {
@@ -37,6 +39,8 @@ const blank = {
 	price: '',
 	lms: '',
 	offer: '',
+	duration: '180',
+	tag: '',
 	enum: '',
 	enabled: false,
 };

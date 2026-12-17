@@ -421,3 +421,17 @@
 		gap: 7px;
 	}
 }
+
+#oac-admin .payment-hook { margin-top: 18px; }
+#oac-admin .payment-hook .line { flex-wrap: wrap; gap: 10px; }
+#oac-admin .payment-hook :is(code, dt, dd, select) { max-width: 100%; overflow-wrap: anywhere; }
+#oac-admin .payment-hook pre {
+	max-height: 290px;
+	overflow: auto;
+	padding: 14px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	background: #f7f8fb;
+	border: 1px solid var(--edge);
+	border-radius: 8px;
+}

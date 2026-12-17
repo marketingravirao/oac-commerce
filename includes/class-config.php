@@ -16,6 +16,20 @@ final class Config {
 		'store.onlineastrologyclasses.com',
 	);
 
+	public static function webhook_diagnostics(): bool {
+		return self::staging() && defined( 'OAC_COMMERCE_WEBHOOK_DIAGNOSTICS' ) && true === OAC_COMMERCE_WEBHOOK_DIAGNOSTICS;
+	}
+
+	public static function webhook_configured(): bool {
+		return defined( 'OAC_COMMERCE_WEBHOOK_SECRET' ) && is_string( OAC_COMMERCE_WEBHOOK_SECRET )
+			&& 1 === preg_match( '/^[!-~]{1,512}$/D', OAC_COMMERCE_WEBHOOK_SECRET )
+			&& ! GHL_API::contains_token( OAC_COMMERCE_WEBHOOK_SECRET );
+	}
+
+	public static function webhook_matches( $header ): bool {
+		return self::webhook_configured() && is_string( $header ) && hash_equals( OAC_COMMERCE_WEBHOOK_SECRET, $header );
+	}
+
 	public static function checkout_origin(): string {
 		$url = self::checkout_url();
 		if ( '' === $url ) {

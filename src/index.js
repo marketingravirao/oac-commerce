@@ -90,6 +90,79 @@ function Env({ s }) {
 		</Card>
 	);
 }
+function PaymentWebhook({ hook, busy, run, refresh }) {
+	const [selected, select] = useState('');
+	const [loading, setLoading] = useState(false);
+	const [confirming, confirm] = useState(false);
+	const event = hook.events.find((item) => item.id === selected) || hook.events[0];
+	const json = event ? JSON.stringify(event, null, 2) : '';
+	async function copy(text) {
+		try {
+			await navigator.clipboard.writeText(text);
+			toast.success('Copied to clipboard.');
+		} catch {
+			toast.error('Clipboard unavailable. Select the text and copy it manually.');
+		}
+	}
+	async function reload() {
+		setLoading(true);
+		try {
+			await refresh();
+			select('');
+			confirm(false);
+		} catch {
+			toast.error('Could not refresh webhook diagnostics.');
+		} finally {
+			setLoading(false);
+		}
+	}
+	return (
+		<div className="payment-hook">
+			<Card title="Payment webhook" icon={Activity}>
+				<div className="line spread">
+					<code>POST {hook.endpoint}</code>
+					<Button onClick={() => copy(hook.endpoint)}>Copy URL</Button>
+				</div>
+				<Facts items={{
+					'Webhook secret': <Badge good={hook.configured}>{hook.configured ? 'Configured' : 'Missing or invalid'}</Badge>,
+					'Diagnostic mode': hook.enabled ? 'On' : 'Off',
+					'Enrolment processing': hook.enrolment_writes_enabled ? 'Enabled' : 'Disabled — awaiting payload verification and approval',
+					'Last received': date(hook.last?.at),
+					Authentication: hook.last?.authentication || 'No request',
+					Validation: [hook.last?.validation, hook.last?.location && 'Location ' + hook.last.location.toLowerCase()].filter(Boolean).join(' · ') || 'No request',
+				}} />
+				<small>Latest 10 accepted deliveries · 24-hour retention · Captures only; no payment or enrolment actions</small>
+				<div className="line">
+					<Button disabled={busy || loading} onClick={reload}>{loading ? 'Refreshing…' : 'Refresh'}</Button>
+					{hook.last && (confirming ? (
+						<>
+							<Button isDestructive disabled={busy || loading} onClick={async () => {
+								if (await run('diagnostics/payment/clear', 'POST', {}, 'Webhook diagnostics cleared.')) confirm(false);
+							}}>Confirm clear</Button>
+							<Button disabled={busy} onClick={() => confirm(false)}>Cancel</Button>
+						</>
+					) : <Button disabled={busy || loading} onClick={() => confirm(true)}>Clear events</Button>)}
+				</div>
+				{event && (
+					<>
+						<div className="line">
+							<select aria-label="Recent webhook events" value={event.id} onChange={(e) => select(e.target.value)}>
+								{hook.events.map((item) => <option key={item.id} value={item.id}>{date(item.at)} · {item.id.slice(0, 8)}</option>)}
+							</select>
+							<Button onClick={() => copy(json)}>Copy sanitized JSON</Button>
+						</div>
+						<strong>Payment identifiers</strong>
+						{Object.keys(event.identifiers).length ? <Facts items={event.identifiers} /> : <small>No recognised identifiers.</small>}
+						<details>
+							<summary>Sanitized structure and metadata</summary>
+							<pre tabIndex={0}>{json}</pre>
+						</details>
+					</>
+				)}
+			</Card>
+		</div>
+	);
+}
 function Summary({ data, diagnostics }) {
 	const s = data.status;
 	const events = [
@@ -356,7 +429,12 @@ export function App({ page }) {
 				) : page === 'settings' ? (
 					<Settings {...{ data, run, busy }} />
 				) : (
-					<Summary data={data} diagnostics={page === 'diagnostics'} />
+					<>
+						<Summary data={data} diagnostics={page === 'diagnostics'} />
+						{page === 'diagnostics' && data.paymentWebhook && (
+							<PaymentWebhook hook={data.paymentWebhook} busy={busy} run={run} refresh={read} />
+						)}
+					</>
 				))}
 		</main>
 	);

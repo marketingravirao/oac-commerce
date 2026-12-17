@@ -7,6 +7,7 @@ final class Rest {
 	public const NS = 'oac-commerce/v1';
 
 	public static function register(): void {
+		Payment_Webhook::register();
 		$paths = array(
 			'settings' => array( 'GET', 'PUT' ),
 			'connection' => array( 'POST' ),
@@ -16,6 +17,7 @@ final class Rest {
 			'mappings/(?P<key>[a-z][a-z0-9_-]{0,63})' => array( 'PUT', 'DELETE' ),
 			'posts' => array( 'GET' ),
 			'diagnostics' => array( 'GET' ),
+			'diagnostics/payment/clear' => array( 'POST' ),
 			'overview' => array( 'GET' ),
 		);
 		foreach ( $paths as $path => $methods ) {
@@ -85,6 +87,12 @@ final class Rest {
 			|| ( array_key_exists( 'confirmed', $body ) && ! is_bool( $body['confirmed'] ) ) ) {
 			return self::error( 'invalid', 400 );
 		}
+		if ( 'diagnostics/payment/clear' === $path ) {
+			if ( ! hash_equals( Operations::revision(), $body['revision'] ) ) {
+				return self::error( 'conflict', 409 );
+			}
+			return Payment_Webhook::clear() ? array( 'result' => 'cleared' ) : self::error( 'write_failed', 503 );
+		}
 		$result = Operations::locked( $body['revision'], static function () use ( $path, $method, $body, $key ) {
 			if ( 'settings' === $path ) {
 				$ids = $body['ids'] ?? null;
@@ -138,6 +146,8 @@ final class Rest {
 		$out = array( 'revision' => Operations::revision(), 'status' => Operations::diagnostics( $data ) );
 		if ( 'settings' === $path ) {
 			$out['ids'] = Config::ids();
+		} elseif ( 'diagnostics' === $path ) {
+			$out['paymentWebhook'] = Payment_Webhook::diagnostics();
 			$out['checkout_url'] = Config::checkout_url();
 		} elseif ( 'overview' === $path ) {
 			$out['total'] = count( $rows );

@@ -41,6 +41,16 @@ Config::save( $ids );
 $seeds = Mappings::all();
 verify( array( 'predictive', 'professional', 'master', 'guru' ) === array_keys( $seeds ), 'four seed rows' );
 verify( array( 'master' => 'master_of_astrology' ) === array_filter( array_column( $seeds, 'enum', 'key' ) ), 'only confirmed enum' );
+$legacy_rows = $seeds;
+foreach ( $legacy_rows as &$legacy_row ) {
+	unset( $legacy_row['duration'], $legacy_row['tag'] );
+}
+unset( $legacy_row );
+$options[ Mappings::option() ] = $legacy_rows;
+$normalized_rows = Mappings::all();
+verify( '180' === $normalized_rows['master']['duration'] && '' === $normalized_rows['master']['tag'], 'legacy fields default on read' );
+verify( $legacy_rows === $options[ Mappings::option() ], 'legacy option remains unchanged' );
+unset( $options[ Mappings::option() ] );
 $products = $prices = $history = array();
 $failure = '';
 $catalogue_http = function ( $url, $args ) use ( &$products, &$prices, &$history, &$failure, $ids, $credential ) {
@@ -118,9 +128,15 @@ $fifth = array(
 	'key' => 'example5', 'name' => 'Test course', 'post' => '42',
 	'product' => str_repeat( 'a', 24 ), 'price' => str_repeat( 'b', 24 ),
 	'lms' => '11111111-2222-4333-8444-555555555555', 'offer' => '11111111-2222-4333-8444-666666666666',
-	'enum' => 'fixture_only', 'enabled' => '1',
+	'duration' => '180', 'tag' => 'oac-example5', 'enum' => 'fixture_only', 'enabled' => '1',
 );
+verify( '180' === $seeds['master']['duration'] && 'oac-enrolled-master-astrologer' === $seeds['master']['tag'], 'verified Master enrolment defaults' );
+verify( '180' === $seeds['predictive']['duration'] && '' === $seeds['predictive']['tag'], 'unverified legacy tag left blank' );
 foreach ( array( 'post' => '3', 'key' => 'bad key', 'product' => '../', 'price' => array(), 'lms' => '', 'offer' => 'xyz', 'enum' => '', 'name' => '' ) as $field => $value ) {
+	verify( 'invalid' === Mappings::change( '', array_replace( $fifth, array( $field => $value ) ) ), 'invalid ' . $field );
+}
+foreach ( array( 'duration' => '0', 'duration_too_long' => '3651', 'tag' => 'unsafe tag' ) as $field => $value ) {
+	$field = 'duration_too_long' === $field ? 'duration' : $field;
 	verify( 'invalid' === Mappings::change( '', array_replace( $fifth, array( $field => $value ) ) ), 'invalid ' . $field );
 }
 verify( 'duplicate' === Mappings::change( '', array_replace( $fifth, array( 'price' => $seeds['master']['price'] ) ) ), 'duplicate price' );

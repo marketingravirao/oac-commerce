@@ -13,6 +13,12 @@ final class GHL_API {
 		return is_string( $value ) && '' !== trim( $value );
 	}
 
+	// Prevent reflected API credentials from entering webhook diagnostics.
+	public static function contains_token( string $value ): bool {
+		$token = defined( 'OAC_GHL_TOKEN' ) ? OAC_GHL_TOKEN : getenv( 'OAC_GHL_TOKEN' );
+		return is_string( $token ) && '' !== trim( $token ) && str_contains( $value, trim( $token ) );
+	}
+
 	public static function test_location(): string {
 		$id = Config::ids()['location_id'];
 		$data = self::get( '/locations/' . rawurlencode( $id ), self::LOCATION_VERSION );

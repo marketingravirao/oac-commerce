@@ -11,6 +11,8 @@ final class Mappings {
 		'price'   => 'Payment price ID',
 		'lms'     => 'LMS product ID',
 		'offer'   => 'LMS offer ID',
+		'duration' => 'Access duration (days)',
+		'tag'     => 'Enrolment tag',
 		'enum'    => 'Verified CRM course value',
 		'post'    => 'WordPress course post ID (optional)',
 	);
@@ -22,7 +24,17 @@ final class Mappings {
 	public static function all(): array {
 		$saved = get_option( self::option(), null );
 		if ( null !== $saved ) {
-			return is_array( $saved ) ? $saved : array();
+			if ( ! is_array( $saved ) ) {
+				return array();
+			}
+			foreach ( $saved as &$row ) {
+				if ( ! is_array( $row ) ) {
+					continue;
+				}
+				$row += array( 'duration' => '180', 'tag' => '' );
+			}
+			unset( $row );
+			return $saved;
 		}
 		$rows = array();
 		if ( 'x31fkxV6KjWe48HYdq6S' !== Config::ids()['location_id'] ) {
@@ -36,8 +48,19 @@ final class Mappings {
 			array( 'guru', 'Guru of Astrology', '6ae4928562d254c91de9e540', '6ae4928562d254c91de9e548', 'ed7dd132-0055-457a-94d7-ac24dda93db7', '3f1f6753-e98e-446d-bb73-144c1bcaff87', '' ),
 		);
 		foreach ( $seeds as $seed ) {
-			$seed[] = '';
-			$rows[ $seed[0] ] = array_combine( array_keys( self::LABELS ), $seed ) + array( 'enabled' => false );
+			$rows[ $seed[0] ] = array(
+				'key' => $seed[0],
+				'name' => $seed[1],
+				'product' => $seed[2],
+				'price' => $seed[3],
+				'lms' => $seed[4],
+				'offer' => $seed[5],
+				'duration' => '180',
+				'tag' => 'master' === $seed[0] ? 'oac-enrolled-master-astrologer' : '',
+				'enum' => $seed[6],
+				'post' => '',
+				'enabled' => false,
+			);
 		}
 		return $rows;
 	}
@@ -55,6 +78,9 @@ final class Mappings {
 			&& preg_match( '/^[a-f0-9]{24}$/D', $row['product'] )
 			&& preg_match( '/^[a-f0-9]{24}$/D', $row['price'] )
 			&& preg_match( $uuid, $row['lms'] ) && preg_match( $uuid, $row['offer'] )
+			&& preg_match( '/^[1-9][0-9]{0,3}$/D', $row['duration'] )
+			&& (int) $row['duration'] <= 3650
+			&& ( '' === $row['tag'] || preg_match( '/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/D', $row['tag'] ) )
 			&& ( ( ! $row['enabled'] && '' === $row['enum'] ) || preg_match( '/^[a-zA-Z0-9_-]{1,100}$/D', $row['enum'] ) )
 			&& ( '' === $row['post'] || ( preg_match( '/^[1-9][0-9]*$/D', $row['post'] )
 				&& (string) (int) $row['post'] === $row['post'] && 'course' === get_post_type( (int) $row['post'] )
@@ -85,7 +111,7 @@ final class Mappings {
 				if ( $key === $original ) {
 					continue;
 				}
-				foreach ( array( 'key', 'product', 'price', 'enum', 'post' ) as $field ) {
+				foreach ( array( 'key', 'product', 'price', 'tag', 'enum', 'post' ) as $field ) {
 					if ( '' !== $row[ $field ] && $row[ $field ] === $other[ $field ] ) {
 						return 'duplicate';
 					}

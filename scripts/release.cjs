@@ -8,6 +8,7 @@ for (const file of [
 	'includes/course-type.php',
 	'includes/class-course-pages.php',
 	'includes/class-account.php',
+	'includes/class-payment-webhook.php',
 	'includes/class-checkout.php',
 	'assets/cart.js',
 	'assets/cart.css',

@@ -97,7 +97,9 @@ final class Catalogue_Admin {
 		<div class="wrap">
 			<h1>OAC Courses</h1>
 			<p>Use a permanent lowercase key starting with a letter. Use letters, numbers, hyphens or underscores.
-			Leave unverified CRM values blank and their courses disabled. Prices come from HighLevel.</p>
+			Leave unverified CRM values blank and their courses disabled. Prices come from HighLevel.
+			Set access duration to the verified offer validity and configure a unique enrolment tag.
+			These mappings do not enable enrolment writes.</p>
 			<?php if ( $message ) : ?>
 				<div class="notice <?php echo 'saved' === $message ? 'notice-success' : 'notice-error'; ?>">
 					<p><?php echo esc_html( self::MESSAGES[ $message ] ); ?></p>

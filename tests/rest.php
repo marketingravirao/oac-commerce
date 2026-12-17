@@ -45,6 +45,7 @@ function wp_enqueue_script( ...$args ) { $GLOBALS['scripts'][] = $args; }
 function wp_set_script_translations( ...$args ) {}
 function wp_add_inline_script( $name, $inline ) { $GLOBALS['inline'] = $inline; }
 function wp_json_encode( $value ) { return json_encode( $value ); }
+function rest_url( $path ) { return 'https://' . Config::HOST . '/wp-json/' . $path; }
 function admin_url( $path ) { return '/wp-admin/' . $path; }
 function plugin_dir_url( $file ) { return '/plugin/'; }
 function send_request( $route, $body = array(), $key = '' ) {
@@ -75,7 +76,9 @@ Admin::enqueue( 'dashboard' );
 verify( empty( $scripts ) && empty( $styles ), 'no other screens' );
 Admin::enqueue( 'screen_oac-dashboard' );
 verify( 1 === count( $scripts ) && 1 === count( $styles ) && false === strpos( $inline, $credential ), 'scoped assets' );
-verify( 12 === count( $routes ), 'all REST operations' );
+verify( isset( $routes['POST /webhooks/payment'] ), 'server webhook registered' );
+unset( $routes['POST /webhooks/payment'] );
+verify( 13 === count( $routes ), 'all admin REST operations' );
 foreach ( $routes as $route => $definition ) {
 	$user = 0;
 	verify( status_is( send_request( $route ), 401 ), 'guest ' . $route );
