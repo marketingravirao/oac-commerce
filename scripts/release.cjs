@@ -1,5 +1,5 @@
 const fs = require('node:fs');
-const dir = process.argv.includes('--versioned') ? 'dist/0.9.1/oac-commerce' : 'dist/oac-commerce';
+const dir = process.argv.includes('--versioned') ? 'dist/0.9.2/oac-commerce' : 'dist/oac-commerce';
 if (fs.existsSync(dir)) throw Error('The release directory already exists.');
 for (const file of [
 	'.htaccess',

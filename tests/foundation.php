@@ -37,6 +37,7 @@ $wpdb = new Database();
 function wp_cache_delete( $key, $group ) {}
 function post_type_exists( $type ) { return ! empty( $GLOBALS['course_pages'] ); }
 function is_admin() { return true; }
+function add_filter( $hook, $callback, $priority = 10 ) { $GLOBALS['filters'][ $hook ] = $callback; }
 function add_action( $hook, $callback ) { $GLOBALS['hooks'][ $hook ] = $callback; }
 function add_menu_page( ...$args ) { $GLOBALS['menus'][] = $args; }
 function add_submenu_page( $parent, $title, $name, $cap, $slug, $callback ) {
@@ -113,6 +114,7 @@ $_SERVER['HTTP_HOST'] = $host;
 $_SERVER['REQUEST_METHOD'] = 'GET';
 $credential = false;
 require dirname( __DIR__ ) . '/oac-commerce.php';
+verify( is_callable( $filters['show_admin_bar'] ), 'front-end toolbar filter registered' );
 Settings::register(); // Exercise the preserved PHP fallback even with a production build.
 $html = render_page();
 verify( false !== strpos( $html, 'Save identifiers' ) && false !== strpos( $html, 'Test saved location' ), 'both settings actions visible' );

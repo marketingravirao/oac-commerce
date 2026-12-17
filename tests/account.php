@@ -61,9 +61,15 @@ function check( bool $condition, string $label ): void {
 	++$GLOBALS['checks'];
 }
 
-function get_userdata( $id ) { return (object) array( 'ID' => $id, 'user_email' => 'student@example.test', 'roles' => array( 42 === $id ? 'oac_customer' : 'administrator' ) ); }
+function get_userdata( $id ) { return (object) array( 'ID' => $id, 'user_email' => 'student@example.test', 'roles' => array( 42 === $id ? 'oac_customer' : ( 43 === $id ? 'subscriber' : 'administrator' ) ) ); }
 function is_super_admin( $id ) { return false; }
 $checks = 0;
+$uid = 42;
+check( ! Account::toolbar_visible( true ), 'customer toolbar hidden' );
+$uid = 43;
+check( ! Account::toolbar_visible( true ), 'subscriber toolbar hidden' );
+$uid = 11;
+check( Account::toolbar_visible( true ) && ! Account::toolbar_visible( false ), 'staff toolbar preference preserved' );
 check( 100 === Account::cookie_expiration( 100, 11, true ), 'staff cookie unchanged' );
 check( 2592000 === Account::cookie_expiration( 172800, 42, true ), 'remembered session lasts 30 days' );
 check( 172800 === Account::cookie_expiration( 172800, 42, false ), 'nonremembered session unchanged' );

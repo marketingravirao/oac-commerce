@@ -16,6 +16,10 @@ final class Account {
 		add_action( 'wp_logout', array( self::class, 'logout_cleanup' ) );
 	}
 
+	public static function toolbar_visible( bool $visible ): bool {
+		return $visible && ! self::customer( wp_get_current_user() );
+	}
+
 	public static function cookie_expiration( int $seconds, int $user_id, bool $remember ): int {
 		return $remember && self::customer( get_userdata( $user_id ) ) ? self::SESSION_DAYS * 86400 : $seconds;
 	}
