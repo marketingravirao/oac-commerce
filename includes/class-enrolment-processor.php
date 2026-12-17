@@ -200,10 +200,13 @@ final class Enrolment_Processor {
 		return $result;
 	}
 
-	private static function write( string $path, string $version, string $method, array $body ) {
+	private static function write( string $path, string $version, string $method, array $body, string $operation = '' ) {
 		$result = GHL_API::processing_write( $path, $version, $method, $body );
+		if ( 'http_409' === $result ) {
+			return 'conflict';
+		}
 		if ( is_string( $result ) && 'conflict' !== $result ) {
-			throw new \RuntimeException( $result );
+			throw new \RuntimeException( '' !== $operation ? $operation . '_' . $result : $result );
 		}
 		return $result;
 	}
@@ -256,7 +259,8 @@ final class Enrolment_Processor {
 				'price_id' => $price, 'amount_minor' => $amount,
 				'enrolment_id' => self::enrolment_id( $match['key'], $line, $job['location_id'] . '|' . $job['order_id'] ),
 				'grant' => 'pending', 'record' => 'pending', 'association' => 'pending',
-				'tags' => 'pending', 'record_id' => null, 'error' => null,
+				'tags' => 'pending', 'contact_type' => 'pending', 'contact_tags' => 'pending',
+				'record_id' => null, 'error' => null,
 			);
 		}
 		return array( 'items' => $items, 'total_minor' => $total );
@@ -400,8 +404,13 @@ final class Enrolment_Processor {
 		}
 	}
 
-	private static function contact( array $job ): object {
-		$response = self::api( '/contacts/' . rawurlencode( $job['contact_id'] ), '2021-07-28' );
+	private static function contact( array $job, string $operation = 'contact_read' ): object {
+		try {
+			$response = self::api( '/contacts/' . rawurlencode( $job['contact_id'] ), '2021-07-28' );
+		} catch ( \Throwable $error ) {
+			$code = preg_match( '/^[a-z0-9_]{3,48}$/D', $error->getMessage() ) ? $error->getMessage() : 'failed';
+			throw new \RuntimeException( $operation . '_' . $code );
+		}
 		$contact = $response->contact ?? $response;
 		if ( ! is_object( $contact ) || ( $contact->id ?? null ) !== $job['contact_id']
 			|| ( $contact->locationId ?? null ) !== $job['location_id'] ) {
@@ -575,7 +584,7 @@ final class Enrolment_Processor {
 			$job['error'] = null;
 			self::save( $key, $job );
 		} catch ( \Throwable $error ) {
-			$reason = preg_match( '/^[a-z_]{3,48}$/D', $error->getMessage() ) ? $error->getMessage() : 'processing_error';
+			$reason = preg_match( '/^[a-z0-9_]{3,48}$/D', $error->getMessage() ) ? $error->getMessage() : 'processing_error';
 			$terminal = in_array( $reason, array(
 				'order_response', 'order_id_mismatch', 'order_contact_mismatch', 'order_location_conflict',
 				'order_alt_id_mismatch', 'order_alt_type_mismatch', 'order_status', 'order_payment_status',
@@ -747,25 +756,61 @@ final class Enrolment_Processor {
 				$item['association'] = 'complete';
 				self::save( $key, $job );
 			}
+			$required_tags = array_values( array_unique( array_merge(
+				array( 'oac-student', 'oac-customer' ),
+				'' !== $mapping['tag'] ? array( $mapping['tag'] ) : array()
+			) ) );
 			$updated = self::contact( $job );
-			$tags = array_values( array_unique( array_merge( (array) ( $updated->tags ?? array() ),
-				array( 'oac-student', 'oac-customer' ), '' !== $mapping['tag'] ? array( $mapping['tag'] ) : array() ) ) );
-			sort( $tags );
-			if ( 'customer' !== strtolower( (string) ( $updated->type ?? '' ) )
-				|| array_diff( array( 'oac-student', 'oac-customer' ), (array) ( $updated->tags ?? array() ) )
-				|| ( '' !== $mapping['tag'] && ! in_array( $mapping['tag'], (array) ( $updated->tags ?? array() ), true ) ) ) {
+			if ( 'customer' !== strtolower( (string) ( $updated->type ?? '' ) ) ) {
+				$item['contact_type'] = 'updating';
 				$item['tags'] = 'updating';
 				self::save( $key, $job );
-				$result = self::write( '/contacts/' . rawurlencode( $job['contact_id'] ), '2021-07-28', 'PUT', array(
-					'locationId' => $job['location_id'], 'type' => 'customer', 'tags' => $tags,
-				) );
+				$result = self::write(
+					'/contacts/' . rawurlencode( $job['contact_id'] ),
+					'2021-07-28',
+					'PUT',
+					array( 'type' => 'customer' ),
+					'contact_type'
+				);
 				if ( 'conflict' === $result ) {
-					$retry = self::contact( $job );
-					if ( 'customer' !== strtolower( (string) ( $retry->type ?? '' ) )
-						|| array_diff( array( 'oac-student', 'oac-customer' ), (array) ( $retry->tags ?? array() ) ) ) {
-						throw new \RuntimeException( 'contact_update' );
+					$updated = self::contact( $job, 'contact_type_verify' );
+					if ( 'customer' !== strtolower( (string) ( $updated->type ?? '' ) ) ) {
+						throw new \RuntimeException( 'contact_type_http_409' );
 					}
 				}
+				$item['contact_type'] = 'complete';
+				self::save( $key, $job );
+			} else {
+				$item['contact_type'] = 'complete';
+			}
+			if ( array_diff( $required_tags, (array) ( $updated->tags ?? array() ) ) ) {
+				$item['contact_tags'] = 'updating';
+				$item['tags'] = 'updating';
+				self::save( $key, $job );
+				$result = self::write(
+					'/contacts/' . rawurlencode( $job['contact_id'] ) . '/tags',
+					'2021-07-28',
+					'POST',
+					array( 'tags' => $required_tags ),
+					'contact_tags'
+				);
+				if ( 'conflict' === $result ) {
+					$updated = self::contact( $job, 'contact_tags_verify' );
+					if ( array_diff( $required_tags, (array) ( $updated->tags ?? array() ) ) ) {
+						throw new \RuntimeException( 'contact_tags_http_409' );
+					}
+				}
+				$item['contact_tags'] = 'complete';
+				self::save( $key, $job );
+			} else {
+				$item['contact_tags'] = 'complete';
+			}
+			$verified = self::contact( $job, 'contact_verify' );
+			if ( 'customer' !== strtolower( (string) ( $verified->type ?? '' ) ) ) {
+				throw new \RuntimeException( 'contact_type_verify' );
+			}
+			if ( array_diff( $required_tags, (array) ( $verified->tags ?? array() ) ) ) {
+				throw new \RuntimeException( 'contact_tags_verify' );
 			}
 			$item['tags'] = 'complete';
 			$item['error'] = null;
@@ -828,7 +873,7 @@ final class Enrolment_Processor {
 				$history[] = array(
 					'at' => time(),
 					'user_id' => $user_id,
-					'previous_error' => preg_match( '/^[a-z_]{3,48}$/D', $job['error'] ?? '' ) ? $job['error'] : 'unknown',
+					'previous_error' => preg_match( '/^[a-z0-9_]{3,48}$/D', $job['error'] ?? '' ) ? $job['error'] : 'unknown',
 				);
 				$job['manual_reprocessing'] = $history;
 				$job['status'] = 'queued';
@@ -993,7 +1038,7 @@ final class Enrolment_Processor {
 	}
 
 	private static function safe_error( \Throwable $error ): string {
-		return preg_match( '/^[a-z_]{3,48}$/D', $error->getMessage() ) ? $error->getMessage() : 'reconciliation_error';
+		return preg_match( '/^[a-z0-9_]{3,48}$/D', $error->getMessage() ) ? $error->getMessage() : 'reconciliation_error';
 	}
 
 	public static function reconciliation_diagnostics(): array {

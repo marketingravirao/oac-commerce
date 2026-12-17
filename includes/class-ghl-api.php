@@ -173,6 +173,9 @@ final class GHL_API {
 		}
 
 		$status = (int) wp_remote_retrieve_response_code( $response );
+		if ( $processing && ! in_array( $status, array( 200, 201, 204 ), true ) ) {
+			return 'http_' . $status;
+		}
 		switch ( $status ) {
 			case 401:
 				return 'unauthorized';

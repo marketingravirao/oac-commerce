@@ -157,9 +157,32 @@ class Fixture {
 			return self::response( 201, array( 'success' => true ) );
 		}
 		if ( 'PUT' === $method && '/contacts/contact123' === $path ) {
-			self::$writes[] = array( 'contact', $body );
+			if ( '2021-07-28' !== $version || array( 'type' ) !== array_keys( $body ) || 'customer' !== ( $body['type'] ?? null ) ) {
+				return self::response( 400, array() );
+			}
+			self::$writes[] = array( 'contact_type', $body );
+			if ( isset( self::$fail['contact_type_status'] ) ) {
+				$status = self::$fail['contact_type_status'];
+				unset( self::$fail['contact_type_status'] );
+				return self::response( $status, array() );
+			}
 			self::$contact->type = $body['type'];
-			self::$contact->tags = $body['tags'];
+			if ( ! empty( self::$fail['contact_type_timeout_after_write'] ) ) {
+				self::$fail['contact_type_timeout_after_write'] = false;
+				return new \Exception( 'timeout after contact type update' );
+			}
+			return self::response( 200, array( 'success' => true ) );
+		}
+		if ( 'POST' === $method && '/contacts/contact123/tags' === $path ) {
+			if ( '2021-07-28' !== $version || array( 'tags' ) !== array_keys( $body ) || ! is_array( $body['tags'] ) ) {
+				return self::response( 400, array() );
+			}
+			self::$writes[] = array( 'contact_tags', $body );
+			self::$contact->tags = array_values( array_unique( array_merge( self::$contact->tags, $body['tags'] ) ) );
+			if ( ! empty( self::$fail['contact_tags_timeout_after_write'] ) ) {
+				self::$fail['contact_tags_timeout_after_write'] = false;
+				return new \Exception( 'timeout after contact tags update' );
+			}
 			return self::response( 200, array( 'success' => true ) );
 		}
 		if ( 'POST' === $method && preg_match( '~^/contacts/contact123/workflow/[^/]+$~', $path ) ) {
@@ -272,7 +295,7 @@ check( 'queued' === job()['status'], 'concurrent worker rescheduled without proc
 $GLOBALS['wpdb']->busy = false;
 Enrolment_Processor::process( $key );
 check( 'completed' === job()['status'] && 1 === count( array_filter( Fixture::$writes, static function ( $write ) { return 'grant' === $write[0]; } ) ), 'single-course processing completes with one LMS grant' );
-check( 'unrelated-tag' !== Fixture::$contact->tags[0] && in_array( 'unrelated-tag', Fixture::$contact->tags, true ), 'preserve unrelated CRM tags' );
+check( in_array( 'unrelated-tag', Fixture::$contact->tags, true ), 'preserve unrelated CRM tags' );
 check( 'customer' === Fixture::$contact->type && in_array( 'oac-course-a', Fixture::$contact->tags, true ), 'set customer type and mapped course tag' );
 check( '2027-06-15' === Fixture::$records[0]->properties->access_expiration_date, 'expiry uses mapped 180 days in local timezone' );
 check( 1 === Fixture::$notifications && 'sent' === job()['notification'], 'shared internal notification workflow sent once' );
@@ -306,6 +329,66 @@ $GLOBALS['wpdb']->busy = false;
 $environment = 'production';
 check( ! Enrolment_Processor::reprocess( $quarantined_job['id'], 17 ), 'production blocks manual reprocessing' );
 $environment = 'staging';
+
+$GLOBALS['options'] = array(
+	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+	Mappings::option() => array( 'course_a' => $row_a ),
+);
+Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line_contact_timeout', 'amount_minor' => 1299900 ) ) );
+Fixture::$fail['contact_type_timeout_after_write'] = true;
+Fixture::$fail['contact_tags_timeout_after_write'] = true;
+Enrolment_Processor::enqueue_webhook( payload() );
+$key = process_key();
+Enrolment_Processor::process( $key );
+check( 'retry_wait' === job()['status'] && 'contact_type_transport' === job()['error']
+	&& 'updating' === job()['items'][0]['contact_type'], 'type timeout records uncertain checkpoint without losing prior grants' );
+Enrolment_Processor::process( $key );
+check( 'retry_wait' === job()['status'] && 'contact_tags_transport' === job()['error']
+	&& 'complete' === job()['items'][0]['contact_type'] && 'updating' === job()['items'][0]['contact_tags'],
+	'tag timeout recovers after independently completed type update' );
+check( 'customer' === Fixture::$contact->type && in_array( 'unrelated-tag', Fixture::$contact->tags, true )
+	&& in_array( 'oac-course-a', Fixture::$contact->tags, true ), 'additive tag endpoint retains unrelated tags' );
+$type_writes = array_values( array_filter( Fixture::$writes, static function ( $write ) { return 'contact_type' === $write[0]; } ) );
+$tag_writes = array_values( array_filter( Fixture::$writes, static function ( $write ) { return 'contact_tags' === $write[0]; } ) );
+check( 1 === count( $type_writes ) && array( 'type' => 'customer' ) === $type_writes[0][1]
+	&& 1 === count( $tag_writes ) && array( 'tags' => array( 'oac-student', 'oac-customer', 'oac-course-a' ) ) === $tag_writes[0][1],
+	'contact updates use separate verified API contracts' );
+Enrolment_Processor::process( $key );
+check( 'completed' === job()['status'], 'contact update retries finish after idempotent verification' );
+$writes = count( Fixture::$writes );
+Enrolment_Processor::process( $key );
+check( $writes === count( Fixture::$writes ), 'repeated completed processing skips contact updates and notifications' );
+
+$GLOBALS['options'] = array(
+	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+	Mappings::option() => array( 'course_a' => $row_a ),
+);
+Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line_contact_satisfied', 'amount_minor' => 1299900 ) ) );
+Fixture::$contact->type = 'customer';
+Fixture::$contact->tags = array( 'unrelated-tag', 'oac-student', 'oac-customer', 'oac-course-a' );
+Enrolment_Processor::enqueue_webhook( payload() );
+$key = process_key();
+Enrolment_Processor::process( $key );
+$contact_writes = array_filter( Fixture::$writes, static function ( $write ) {
+	return in_array( $write[0], array( 'contact_type', 'contact_tags' ), true );
+} );
+check( 'completed' === job()['status'] && empty( $contact_writes ), 'satisfied contact type and tags skip both update operations' );
+check( in_array( 'unrelated-tag', Fixture::$contact->tags, true ), 'pre-existing unrelated tags remain unchanged' );
+
+$GLOBALS['options'] = array(
+	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+	Mappings::option() => array( 'course_a' => $row_a ),
+);
+Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line_contact_http', 'amount_minor' => 1299900 ) ) );
+Fixture::$fail['contact_type_status'] = 422;
+Enrolment_Processor::enqueue_webhook( payload() );
+$key = process_key();
+Enrolment_Processor::process( $key );
+check( 'retry_wait' === job()['status'] && 'contact_type_http_422' === job()['error'],
+	'contact operation errors retain their operation and HTTP status' );
 
 $GLOBALS['options'] = array(
 	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
