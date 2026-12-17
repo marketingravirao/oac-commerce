@@ -38,6 +38,64 @@ final class Cart {
 		return '<section class="oac-cart" data-covers="' . esc_attr( wp_json_encode( $covers ) ) . '" data-url="' . esc_url( admin_url( 'admin-ajax.php' ) ) . '"><p role="status">Loading courses…</p></section>';
 	}
 
+	public static function clear_paid( string $cart_id, array $purchased ): bool {
+		if ( ! Config::staging() || ! is_user_logged_in() || ! Account::customer( wp_get_current_user() )
+			|| ! preg_match( '/^oac_cart_[a-f0-9]{64}$/D', $cart_id ) || ! $purchased ) {
+			return false;
+		}
+		$expected = array();
+		foreach ( $purchased as $item ) {
+			if ( ! is_array( $item ) || ! preg_match( '/^[a-z][a-z0-9_-]{0,63}$/D', $item['key'] ?? '' )
+				|| ! is_int( $item['amount_minor'] ?? null ) || $item['amount_minor'] < 1
+				|| isset( $expected[ $item['key'] ] ) ) {
+				return false;
+			}
+			$expected[ $item['key'] ] = $item['amount_minor'];
+		}
+
+		$cookie = $_COOKIE[ self::COOKIE ] ?? '';
+		$valid = is_string( $cookie ) && preg_match( '/^([0-9a-f]{64})\.([0-9]{10})\.([0-9a-f]{64})$/D', $cookie, $parts )
+			&& (int) $parts[2] > time()
+			&& hash_equals( hash_hmac( 'sha256', $parts[1] . '.' . $parts[2], wp_salt( 'auth' ) ), $parts[3] );
+		if ( ! $valid ) {
+			return false;
+		}
+		$browser = $cookie . '|' . serialize( Config::ids() ) . '|';
+		$id = 'oac_cart_' . hash( 'sha256', $browser . get_current_user_id() );
+		if ( ! hash_equals( $id, $cart_id ) ) {
+			return false;
+		}
+		global $wpdb;
+		$lock = hash( 'sha256', $browser );
+		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s,0)', $lock ) ) ) {
+			return false;
+		}
+		try {
+			$items = get_transient( $id );
+			if ( false === $items ) {
+				return true;
+			}
+			if ( ! is_array( $items ) ) {
+				return false;
+			}
+			foreach ( $expected as $key => $amount ) {
+				if ( isset( $items[ $key ] ) && $items[ $key ] === $amount ) {
+					unset( $items[ $key ] );
+				}
+			}
+			if ( ! $items ) {
+				delete_transient( $id );
+				return true;
+			}
+			if ( ! set_transient( $id, $items, max( 1, (int) $parts[2] - time() ) ) ) {
+				return false;
+			}
+			return true;
+		} finally {
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
+		}
+	}
+
 	public static function endpoint(): void {
 		nocache_headers();
 		header( 'Cache-Control: private, no-store' );
@@ -219,7 +277,7 @@ final class Cart {
 						'status' => 409,
 					);
 				}
-				$issued = Checkout::issue( $id, $payable_items, $payable_total, $email );
+				$issued = Checkout::issue( $id, $payable_items, $payable_total, $email, get_current_user_id() );
 				if ( is_string( $issued ) ) {
 					$student['message'] = $issued;
 				} else {

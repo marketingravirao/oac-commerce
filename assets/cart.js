@@ -225,9 +225,15 @@
 			cart = data;
 			if (cart.student && cart.student.checkout) {
 				const destination = cart.student.checkout;
-				if (typeof destination === 'string' && /^https:\/\/(?:app|store)\.onlineastrologyclasses\.com\//.test(destination)) {
-					window.location.assign(destination);
-				} else {
+				try {
+					const url = new URL(destination);
+					if (url.origin === window.location.origin && url.pathname === '/checkout/' && !url.search &&
+						/^#oac_checkout=[a-f0-9]{64}$/.test(url.hash)) {
+						window.location.assign(url.href);
+					} else {
+						throw new Error('Invalid checkout destination');
+					}
+				} catch {
 					roots.forEach((r) => {
 						draw(r, 'Checkout URL is unavailable. Reload and try again.');
 					});

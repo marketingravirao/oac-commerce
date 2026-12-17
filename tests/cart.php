@@ -87,6 +87,15 @@ verify( null === Cart::handle( $read )['total_minor'], 'no stale total on failur
 $count = $requests;
 Cart::handle( $read );
 verify( $count === $requests, 'no frontend sync' );
+$clear_cookie = $_COOKIE['__Host-oac_cart'];
+$clear_browser = $clear_cookie . '|' . serialize( Config::ids() ) . '|';
+$clear_id = 'oac_cart_' . hash( 'sha256', $clear_browser . get_current_user_id() );
+set_transient( $clear_id, array( 'master' => 1549900, 'predictive' => 999900 ), 3600 );
+verify( Cart::clear_paid( $clear_id, array( array( 'key' => 'master', 'amount_minor' => 1549900 ) ) )
+	&& array( 'predictive' => 999900 ) === get_transient( $clear_id ), 'verified checkout clearing removes only unchanged purchased courses' );
+set_transient( $clear_id, array( 'master' => 1500001, 'predictive' => 999900 ), 3600 );
+verify( Cart::clear_paid( $clear_id, array( array( 'key' => 'master', 'amount_minor' => 1549900 ) ) )
+	&& array( 'master' => 1500001, 'predictive' => 999900 ) === get_transient( $clear_id ), 'cart changes after checkout are preserved' );
 $_COOKIE['__Host-oac_cart'] .= 'x';
 verify( 403 === cart_call( $accepted, 'remove', 'predictive' )['status'], 'forged cookie' );
 echo "PASS: $checks cart checks.\n";

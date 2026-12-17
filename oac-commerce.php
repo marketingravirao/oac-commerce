@@ -26,7 +26,10 @@ add_action( 'init', array( Enrolment_Processor::class, 'register' ) );
 
 add_action( 'plugins_loaded', array( Catalogue::class, 'register' ) );
 add_action( 'init', array( Cart::class, 'register' ) );
-add_action( 'rest_api_init', array( Checkout::class, 'routes' ) );
+add_action( 'init', array( Checkout::class, 'register' ) );
+if ( function_exists( 'register_activation_hook' ) ) {
+	register_activation_hook( PLUGIN_FILE, array( Checkout::class, 'ensure_pages' ) );
+}
 add_filter( 'show_admin_bar', array( Account::class, 'toolbar_visible' ), 100 );
 add_action( 'init', array( Account::class, 'register' ) );
 
