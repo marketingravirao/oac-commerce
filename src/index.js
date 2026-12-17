@@ -120,6 +120,7 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 	const [selected, select] = useState('');
 	const [loading, setLoading] = useState(false);
 	const [confirming, confirm] = useState(false);
+	const [reprocessing, setReprocessing] = useState('');
 	const event = hook.events.find((item) => item.id === selected) || hook.events[0];
 	const json = event ? JSON.stringify(event, null, 2) : '';
 	async function copy(text) {
@@ -174,6 +175,10 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 									'Attempts': job.attempts,
 									'Last error': job.error || 'None',
 									'Internal notification': job.notification || 'Not configured',
+									'Manual reprocessings': job.manual_reprocess_count || 0,
+									'Last manual reprocess': job.last_manual_reprocess?.at
+										? date(job.last_manual_reprocess.at) + ' · admin ' + job.last_manual_reprocess.user_id
+										: 'Never',
 								}} />
 								{job.items.map((item) => (
 									<div className="enrolment-item" key={item.line_id}>
@@ -189,6 +194,25 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 										'Enrolment retry scheduled.',
 									)}>Retry failed processing</Button>
 								)}
+								{job.reprocessable && (reprocessing === job.id ? (
+									<div className="reprocess-confirmation">
+										<p>Reprocess this order? Payment, contact, course mapping, and duplicate checks will run again. Completed steps will be preserved.</p>
+										<div className="line">
+											<Button disabled={busy} onClick={async () => {
+												const queued = await run(
+													'diagnostics/enrolments/' + job.id + '/reprocess',
+													'POST',
+													{ confirmed: true },
+													'Order reprocessing queued.',
+												);
+												if (queued) setReprocessing('');
+											}}>Confirm reprocess</Button>
+											<Button disabled={busy} onClick={() => setReprocessing('')}>Cancel</Button>
+										</div>
+									</div>
+								) : (
+									<Button disabled={busy} onClick={() => setReprocessing(job.id)}>Reprocess order</Button>
+								))}
 							</Card>
 						))}
 					</div>

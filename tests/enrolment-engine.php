@@ -278,6 +278,31 @@ check( Enrolment_Processor::enqueue_webhook( payload() ), 'duplicate delivery ac
 Enrolment_Processor::process( $key );
 check( $writes === count( Fixture::$writes ), 'duplicate delivery creates no repeated writes' );
 check( 1 === Fixture::$notifications, 'duplicate delivery does not repeat internal notification' );
+$completed_job = job();
+$completed_checkpoints = $completed_job['items'];
+$completed_attempts = $completed_job['attempts'];
+$completed_job['status'] = 'quarantined';
+$completed_job['error'] = 'duplicate_purchase';
+update_option( process_key(), $completed_job, false );
+check( Enrolment_Processor::reprocess( $completed_job['id'], 17 ), 'administrator can reprocess a quarantined job' );
+$queued_job = job();
+check( 'queued' === $queued_job['status'] && $completed_job['id'] === $queued_job['id']
+	&& $completed_attempts === $queued_job['attempts']
+	&& $completed_checkpoints === $queued_job['items'], 'reprocess preserves attempts and completed checkpoints' );
+check( 1 === count( $queued_job['manual_reprocessing'] ) && 17 === $queued_job['manual_reprocessing'][0]['user_id']
+	&& 'duplicate_purchase' === $queued_job['manual_reprocessing'][0]['previous_error'], 'manual reprocessing is audited' );
+$writes = count( Fixture::$writes );
+Enrolment_Processor::process( process_key() );
+check( 'completed' === job()['status'] && $writes === count( Fixture::$writes ), 'reprocess repeats validations without duplicate writes' );
+$quarantined_job = job();
+$quarantined_job['status'] = 'quarantined';
+update_option( process_key(), $quarantined_job, false );
+$GLOBALS['wpdb']->busy = true;
+check( ! Enrolment_Processor::reprocess( $quarantined_job['id'], 17 ), 'reprocess refuses a concurrent order lock' );
+$GLOBALS['wpdb']->busy = false;
+$environment = 'production';
+check( ! Enrolment_Processor::reprocess( $quarantined_job['id'], 17 ), 'production blocks manual reprocessing' );
+$environment = 'staging';
 
 $GLOBALS['options'] = array(
 	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
@@ -371,6 +396,7 @@ $cases = array(
 	'unknown mapping' => static function () { Fixture::$order->items[0]->product->_id = str_repeat( 'e', 24 ); },
 	'contact mismatch' => static function () { Fixture::$contact->id = 'othercontact'; },
 	'live mismatch' => static function () { Fixture::$transaction->markAsTest = true; },
+	'order before processing boundary' => static function () { Fixture::$order->createdAt = '2026-12-16T23:59:59+00:00'; },
 	'webhook amount mismatch' => static function () {},
 );
 foreach ( $cases as $label => $change ) {

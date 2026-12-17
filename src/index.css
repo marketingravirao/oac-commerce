@@ -462,6 +462,8 @@
 	border-radius: 8px;
 }
 #oac-admin .enrolment-item { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--edge); }
+#oac-admin .reprocess-confirmation { display: grid; gap: 8px; margin-top: 12px; padding: 12px; background: #fff8e8; border: 1px solid #f1d99e; border-radius: 8px; }
+#oac-admin .reprocess-confirmation p { margin: 0; }
 @media (max-width: 600px) {
 	#oac-admin .payment-hook > .cardBox,
 	#oac-admin .payment-diagnostics > .cardBox { padding: 16px; }

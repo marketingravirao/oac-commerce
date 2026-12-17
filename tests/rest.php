@@ -32,7 +32,10 @@ function wp_validate_auth_cookie( $cookie, $scheme ) { return 'logged_in' === $s
 function wp_verify_nonce( $nonce, $name ) { return 'wp_rest' === $name && 'valid' === $nonce; }
 function wp_create_nonce( $name ) { return 'mock'; }
 function register_rest_route( $ns, $path, $args ) {
-	$GLOBALS['routes'][ $args['methods'] . ' ' . explode( '/(', $path )[0] ] = $args;
+	$route = preg_replace( '~\(\?P<key>[^)]+\)~', '', $path );
+	$route = preg_replace( '~\(\?P<id>[^)]+\)~', '{id}', $route );
+	$route = rtrim( $route, '/' );
+	$GLOBALS['routes'][ $args['methods'] . ' ' . $route ] = $args;
 }
 function get_posts( $args ) {
 	$GLOBALS['search_args'] = $args;
@@ -78,7 +81,7 @@ Admin::enqueue( 'screen_oac-dashboard' );
 verify( 1 === count( $scripts ) && 1 === count( $styles ) && false === strpos( $inline, $credential ), 'scoped assets' );
 verify( isset( $routes['POST /webhooks/payment'] ), 'server webhook registered' );
 unset( $routes['POST /webhooks/payment'] );
-verify( 14 === count( $routes ), 'admin routes and safe enrolment retry endpoint' );
+verify( 15 === count( $routes ), 'admin routes include safe enrolment retry and reprocess endpoints' );
 foreach ( $routes as $route => $definition ) {
 	$user = 0;
 	verify( status_is( send_request( $route ), 401 ), 'guest ' . $route );
@@ -96,6 +99,7 @@ foreach ( $routes as $route => $definition ) {
 	verify( status_is( send_request( $route ), 403 ), 'staging only ' . $route );
 	$environment = 'staging';
 }
+verify( status_is( send_request( 'POST /diagnostics/enrolments/{id}/reprocess', revision_body() ), 400 ), 'quarantined reprocess requires explicit confirmation' );
 $before = $requests;
 $overview = send_request( 'GET /overview' );
 verify( null === $overview['status']['connection'] && 4 === $overview['total'] && $before === $requests, 'untested, passive dashboard' );

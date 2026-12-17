@@ -298,6 +298,14 @@ final class Enrolment_Processor {
 		if ( 'INR' !== strtoupper( (string) ( $order->currency ?? '' ) ) ) {
 			throw new \RuntimeException( 'order_currency' );
 		}
+		$created = is_string( $order->createdAt ?? null ) ? strtotime( $order->createdAt ) : false;
+		$start = strtotime( OAC_COMMERCE_ENROLMENT_START_AT );
+		if ( false === $created || false === $start ) {
+			throw new \RuntimeException( 'order_date' );
+		}
+		if ( $created < $start ) {
+			throw new \RuntimeException( 'order_before_start' );
+		}
 		return $order;
 	}
 
@@ -578,7 +586,7 @@ final class Enrolment_Processor {
 			$terminal = in_array( $reason, array(
 				'order_response', 'order_id_mismatch', 'order_contact_mismatch', 'order_location_conflict',
 				'order_alt_id_mismatch', 'order_alt_type_mismatch', 'order_status', 'order_payment_status',
-				'order_currency', 'transaction_authority', 'transaction_missing', 'payment_amount',
+				'order_currency', 'order_date', 'order_before_start', 'transaction_authority', 'transaction_missing', 'payment_amount',
 				'payment_mode', 'contact_identity', 'order_items', 'order_line', 'unknown_mapping',
 				'ambiguous_mapping', 'payment_allocation', 'order_changed', 'webhook_contract',
 				'webhook_metadata', 'identity_conflict', 'duplicate_purchase', 'already_enrolled',
@@ -790,6 +798,54 @@ final class Enrolment_Processor {
 		return false;
 	}
 
+	public static function reprocess( string $job_id, int $user_id ): bool {
+		if ( ! current_user_can( 'manage_options' ) || ! Config::enrolment_processing()
+			|| $user_id < 1 || ! preg_match( '/^[a-f0-9]{32}$/D', $job_id ) ) {
+			return false;
+		}
+		foreach ( (array) get_option( self::INDEX, array() ) as $key ) {
+			if ( 0 !== strpos( $key, self::JOB_PREFIX ) || ! preg_match( '/^oac_enrolment_job_[a-f0-9]{64}$/D', $key ) ) {
+				continue;
+			}
+			$job = get_option( $key, null );
+			if ( ! is_array( $job ) || ! hash_equals( $job_id, $job['id'] ?? '' ) || 'quarantined' !== ( $job['status'] ?? '' ) ) {
+				continue;
+			}
+			if ( ! self::id( $job['location_id'] ?? null ) || Config::ids()['location_id'] !== $job['location_id']
+				|| ! self::id( $job['order_id'] ?? null ) || ! self::id( $job['transaction_id'] ?? null )
+				|| ! self::id( $job['contact_id'] ?? null ) || self::key( $job['location_id'], $job['order_id'] ) !== $key ) {
+				return false;
+			}
+			$order_lock = 'order_' . substr( $key, strlen( self::JOB_PREFIX ) );
+			if ( ! self::lock( $order_lock, 0 ) ) {
+				return false;
+			}
+			try {
+				wp_cache_delete( $key, 'options' );
+				$job = get_option( $key, null );
+				if ( ! is_array( $job ) || ! hash_equals( $job_id, $job['id'] ?? '' )
+					|| 'quarantined' !== ( $job['status'] ?? '' )
+					|| Config::ids()['location_id'] !== ( $job['location_id'] ?? null ) ) {
+					return false;
+				}
+				$history = (array) ( $job['manual_reprocessing'] ?? array() );
+				$history[] = array(
+					'at' => time(),
+					'user_id' => $user_id,
+					'previous_error' => preg_match( '/^[a-z_]{3,48}$/D', $job['error'] ?? '' ) ? $job['error'] : 'unknown',
+				);
+				$job['manual_reprocessing'] = $history;
+				$job['status'] = 'queued';
+				self::save( $key, $job );
+				wp_schedule_single_event( time() + 5, self::WORKER, array( $key ) );
+				return true;
+			} finally {
+				self::unlock( $order_lock );
+			}
+		}
+		return false;
+	}
+
 	public static function diagnostics(): array {
 		if ( ! Config::staging() || ! current_user_can( 'manage_options' ) ) {
 			return array();
@@ -806,11 +862,16 @@ final class Enrolment_Processor {
 					'course_key', 'line_id', 'grant', 'record', 'association', 'tags', 'error',
 				) ) );
 			}
+			$manual_history = (array) ( $job['manual_reprocessing'] ?? array() );
+			$last_manual_reprocess = $manual_history ? $manual_history[ count( $manual_history ) - 1 ] : array();
 			$jobs[] = array(
 				'id' => $job['id'], 'order_id' => $job['order_id'], 'transaction_id' => $job['transaction_id'],
 				'status' => $job['status'], 'attempts' => $job['attempts'], 'error' => $job['error'],
 				'created_at' => $job['created_at'], 'notification' => $job['notification'] ?? 'not_configured',
 				'items' => $items, 'retryable' => 'failed' === $job['status'],
+				'reprocessable' => 'quarantined' === $job['status'],
+				'manual_reprocess_count' => count( $manual_history ),
+				'last_manual_reprocess' => array_intersect_key( (array) $last_manual_reprocess, array_flip( array( 'at', 'user_id', 'previous_error' ) ) ),
 			);
 		}
 		return $jobs;
@@ -824,6 +885,21 @@ final class Enrolment_Processor {
 				return self::retry( $id )
 					? array( 'result' => 'retry_scheduled' )
 					: new \WP_Error( 'oac_retry_blocked', 'This failed enrolment cannot be retried.', array( 'status' => 409 ) );
+			},
+		) );
+		register_rest_route( Rest::NS, '/diagnostics/enrolments/(?P<id>[a-f0-9]{32})/reprocess', array(
+			'methods' => 'POST', 'permission_callback' => array( Rest::class, 'permission' ),
+			'callback' => static function ( $request ) {
+				$id = $request->get_url_params()['id'] ?? '';
+				$body = $request->get_json_params();
+				if ( ! is_array( $body ) || array_diff( array_keys( $body ), array( 'revision', 'confirmed' ) )
+					|| ! is_string( $body['revision'] ?? null ) || ! hash_equals( Operations::revision(), $body['revision'] )
+					|| true !== ( $body['confirmed'] ?? null ) ) {
+					return new \WP_Error( 'oac_reprocess_confirmation', 'Confirm reprocessing the quarantined order.', array( 'status' => 400 ) );
+				}
+				return self::reprocess( $id, (int) get_current_user_id() )
+					? array( 'result' => 'reprocess_scheduled' )
+					: new \WP_Error( 'oac_reprocess_blocked', 'This quarantined order cannot be reprocessed.', array( 'status' => 409 ) );
 			},
 		) );
 	}
