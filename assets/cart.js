@@ -227,7 +227,8 @@
 				const destination = cart.student.checkout;
 				try {
 					const url = new URL(destination);
-					if (url.origin === window.location.origin && url.pathname === '/checkout/' && !url.search &&
+					if (url.origin === window.location.origin && url.pathname === '/checkout/' &&
+						(!url.search || /^\?oac_context=oac_checkout_context_[a-f0-9]{32}$/.test(url.search)) &&
 						/^#oac_checkout=[a-f0-9]{64}$/.test(url.hash)) {
 						window.location.assign(url.href);
 					} else {
