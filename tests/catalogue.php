@@ -40,6 +40,12 @@ $ids = array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => 'lV7Zrt0I7D
 Config::save( $ids );
 $seeds = Mappings::all();
 verify( array( 'predictive', 'professional', 'master', 'guru' ) === array_keys( $seeds ), 'four seed rows' );
+verify( array(
+	'predictive' => 'oac-enrolled-predictive',
+	'professional' => 'oac-enrolled-professional',
+	'master' => 'oac-enrolled-master-astrologer',
+	'guru' => 'oac-enrolled-guru',
+) === array_map( array( Mappings::class, 'effective_tag' ), $seeds ), 'stable-key enrolment tags preserve the verified Master override' );
 verify( array( 'master' => 'master_of_astrology' ) === array_filter( array_column( $seeds, 'enum', 'key' ) ), 'only confirmed enum' );
 $legacy_rows = $seeds;
 foreach ( $legacy_rows as &$legacy_row ) {
@@ -49,6 +55,7 @@ unset( $legacy_row );
 $options[ Mappings::option() ] = $legacy_rows;
 $normalized_rows = Mappings::all();
 verify( '180' === $normalized_rows['master']['duration'] && '' === $normalized_rows['master']['tag'], 'legacy fields default on read' );
+verify( 'oac-enrolled-master' === Mappings::effective_tag( $normalized_rows['master'] ), 'legacy empty tag uses stable-key default without migration' );
 verify( $legacy_rows === $options[ Mappings::option() ], 'legacy option remains unchanged' );
 unset( $options[ Mappings::option() ] );
 $products = $prices = $history = array();

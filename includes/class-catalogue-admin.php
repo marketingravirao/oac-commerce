@@ -32,6 +32,9 @@ final class Catalogue_Admin {
 							value="<?php echo esc_attr( $row[ $field ] ?? '' ); ?>"
 							<?php echo $original && 'key' === $field ? 'readonly' : ''; ?>>
 					</label></p>
+					<?php if ( 'tag' === $field ) : ?>
+						<p><small>Effective tag: <code><?php echo esc_html( Mappings::effective_tag( $row ) ?: 'Generated from stable course key' ); ?></code></small></p>
+					<?php endif; ?>
 				<?php endforeach; ?>
 				<p><label><input type="checkbox" name="mapping[enabled]" value="1"
 					<?php echo ! empty( $row['enabled'] ) ? 'checked' : ''; ?>>

@@ -123,6 +123,10 @@ class Fixture {
 				return self::response( 200, array( 'data' => self::$orders, 'totalCount' => count( self::$orders ) ) );
 			}
 			if ( '/contacts/contact123' === $path ) {
+				if ( isset( self::$fail['contact_response'] ) ) {
+					$error = self::$fail['contact_response'];
+					return self::response( $error['status'], $error['body'] );
+				}
 				return self::response( 200, array( 'contact' => self::$contact ) );
 			}
 			if ( '/associations/relations/contact123' === $path ) {
@@ -240,7 +244,7 @@ $row_a = array(
 $row_b = array(
 	'key' => 'course_b', 'name' => 'Course B', 'product' => str_repeat( 'c', 24 ), 'price' => str_repeat( 'd', 24 ),
 	'lms' => '22222222-3333-4444-8555-666666666666', 'offer' => '22222222-3333-4444-8555-777777777777',
-	'duration' => '90', 'tag' => 'oac-course-b', 'enum' => 'course_b', 'post' => '', 'enabled' => true,
+	'duration' => '90', 'tag' => '', 'enum' => 'course_b', 'post' => '', 'enabled' => true,
 );
 $options[ Mappings::option() ] = array( 'course_a' => $row_a, 'course_b' => $row_b );
 $GLOBALS['checks'] = 0;
@@ -266,7 +270,7 @@ function add_option( $key, $value, $deprecated = '', $autoload = null ) {
 	return true;
 }
 function wp_cache_delete( $key, $group = '' ) {}
-function current_user_can( $cap ) { return 'manage_options' === $cap; }
+function current_user_can( $cap ) { return 'manage_options' === $cap && ( $GLOBALS['admin_enabled'] ?? true ); }
 function add_action( $hook, $callback ) { $GLOBALS['hooks'][ $hook ] = $callback; }
 function add_filter( $hook, $callback ) { $GLOBALS['filters'][ $hook ] = $callback; }
 function getenv( $name ) { return false; }
@@ -368,6 +372,50 @@ check( Enrolment_Processor::enqueue_webhook( payload() ), 'duplicate delivery ac
 Enrolment_Processor::process( $key );
 check( $writes === count( Fixture::$writes ), 'duplicate delivery creates no repeated writes' );
 check( 1 === Fixture::$notifications, 'duplicate delivery does not repeat internal notification' );
+$repair_job = job();
+$repair_job['status'] = 'completed';
+$repair_tag = 'oac-course-a';
+Fixture::$contact->tags = array_values( array_diff( Fixture::$contact->tags, array( $repair_tag ) ) );
+$before_repair = count( Fixture::$writes );
+$before_grants = count( Fixture::$enrolments );
+$before_records = count( Fixture::$records );
+$before_notifications = Fixture::$notifications;
+$repair_job['status'] = 'quarantined';
+update_option( process_key(), $repair_job, false );
+check( ! Enrolment_Processor::repair_tags( $repair_job['id'], 17 ), 'tag repair is limited to completed orders' );
+$repair_job['status'] = 'completed';
+update_option( process_key(), $repair_job, false );
+$GLOBALS['admin_enabled'] = false;
+check( ! Enrolment_Processor::repair_tags( $repair_job['id'], 17 ), 'tag repair requires administrator capability' );
+$GLOBALS['admin_enabled'] = true;
+$GLOBALS['wpdb']->busy = true;
+check( ! Enrolment_Processor::repair_tags( $repair_job['id'], 17 ), 'tag repair respects the order lock' );
+$GLOBALS['wpdb']->busy = false;
+check( Enrolment_Processor::repair_tags( $repair_job['id'], 17 ), 'administrator repairs missing tags on a completed order' );
+$after_repair = job();
+$repair_writes = array_slice( Fixture::$writes, $before_repair );
+check( 1 === count( $repair_writes ) && 'contact_tags' === $repair_writes[0][0]
+	&& array( 'tags' => array( $repair_tag ) ) === $repair_writes[0][1], 'tag repair adds only missing tags through the additive endpoint' );
+check( 'completed' === $after_repair['status'] && 'complete' === $after_repair['items'][0]['tags']
+	&& 'complete' === $after_repair['items'][0]['grant'] && 'complete' === $after_repair['items'][0]['record']
+	&& 'complete' === $after_repair['items'][0]['association'], 'tag repair verifies tags without changing completed fulfilment checkpoints' );
+check( $before_grants === count( Fixture::$enrolments ) && $before_records === count( Fixture::$records )
+	&& $before_notifications === Fixture::$notifications
+	&& 17 === $after_repair['manual_tag_repairs'][0]['user_id']
+	&& 'completed' === $after_repair['manual_tag_repairs'][0]['status'], 'tag repair audit records actor without grants, records or notifications' );
+$before_repeat_repair = count( Fixture::$writes );
+check( Enrolment_Processor::repair_tags( $repair_job['id'], 17 )
+	&& $before_repeat_repair === count( Fixture::$writes )
+	&& 'no_missing_tags' === job()['manual_tag_repairs'][1]['status'], 'repeated tag repair verifies existing tags without duplicate writes' );
+Fixture::$contact->tags = array_values( array_diff( Fixture::$contact->tags, array( $repair_tag ) ) );
+Fixture::$fail['contact_tags_timeout_after_write'] = true;
+check( ! Enrolment_Processor::repair_tags( $repair_job['id'], 17 )
+	&& 'tag_repair_tags_transport' === job()['manual_tag_repairs'][2]['error']
+	&& 'updating' === job()['items'][0]['tags'], 'tag repair records timeout after additive write for safe recovery' );
+$before_timeout_recovery = count( Fixture::$writes );
+check( Enrolment_Processor::repair_tags( $repair_job['id'], 17 )
+	&& $before_timeout_recovery === count( Fixture::$writes )
+	&& 'complete' === job()['items'][0]['tags'], 'tag repair recovers a timeout by verifying existing tags' );
 $completed_job = job();
 $completed_checkpoints = $completed_job['items'];
 $completed_attempts = $completed_job['attempts'];
@@ -457,6 +505,70 @@ check( 'retry_wait' === job()['status'] && 'contact_type_http_422' === job()['er
 $GLOBALS['options'] = array(
 	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
 	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+	Mappings::option() => array( 'course_a' => $row_a ),
+);
+Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line_contact_deleted', 'amount_minor' => 1299900 ) ) );
+Enrolment_Processor::enqueue_webhook( payload() );
+$key = process_key();
+Enrolment_Processor::process( $key );
+$preserved_job = job();
+$preserved_records = Fixture::$records;
+$preserved_writes = Fixture::$writes;
+$grant_count = count( Fixture::$enrolments );
+$preserved_job['status'] = 'queued';
+update_option( $key, $preserved_job, false );
+wp_clear_scheduled_hook( 'oac_process_payment_order', array( $key ) );
+Fixture::$fail['contact_response'] = array( 'status' => 400, 'body' => array( 'message' => 'Contact not found' ) );
+Enrolment_Processor::process( $key );
+$missing_contact_job = job();
+$contact_diagnostics = array_values( array_filter( Enrolment_Processor::diagnostics(), static function ( $entry ) use ( $missing_contact_job ) {
+	return $entry['id'] === $missing_contact_job['id'];
+} ) );
+check( 'manual_review' === $missing_contact_job['status'] && 'contact_not_found' === $missing_contact_job['error']
+	&& $preserved_job['items'] === $missing_contact_job['items']
+	&& $preserved_records === Fixture::$records && $preserved_writes === Fixture::$writes
+	&& $grant_count === count( Fixture::$enrolments )
+	&& false === wp_next_scheduled( 'oac_process_payment_order', array( $key ) ),
+	'explicit contact-not-found HTTP 400 stops retries and preserves checkpoints and payment records' );
+check( 1 === count( $contact_diagnostics ) && true === $contact_diagnostics[0]['reprocessable'],
+	'contact-not-found manual review remains administrator-reprocessable' );
+unset( Fixture::$fail['contact_response'] );
+check( Enrolment_Processor::reprocess( $missing_contact_job['id'], 17 ), 'admin can reprocess missing contact after resolution' );
+$reprocessed_missing_contact = job();
+check( 'queued' === $reprocessed_missing_contact['status']
+	&& $preserved_job['items'] === $reprocessed_missing_contact['items']
+	&& 'manual_review' === $reprocessed_missing_contact['manual_reprocessing'][0]['previous_status'],
+	'manual contact reprocessing preserves completed steps and records its audit' );
+wp_clear_scheduled_hook( 'oac_process_payment_order', array( $key ) );
+Enrolment_Processor::process( $key );
+check( 'completed' === job()['status'] && $grant_count === count( Fixture::$enrolments )
+	&& $preserved_records === Fixture::$records && $preserved_writes === Fixture::$writes,
+	'reprocessing resolved contact does not recreate contact or duplicate payment fulfilment' );
+
+foreach ( array(
+	array( 404, 'Contact not found', 'manual_review', 'contact_not_found' ),
+	array( 400, 'Invalid request', 'retry_wait', 'contact_read_http_400' ),
+	array( 404, 'Not found', 'retry_wait', 'contact_read_http_404' ),
+) as $contact_error_case ) {
+	$GLOBALS['options'] = array(
+		'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+		Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+		Mappings::option() => array( 'course_a' => $row_a ),
+	);
+	Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line_contact_error_' . $contact_error_case[0], 'amount_minor' => 1299900 ) ) );
+	Fixture::$fail['contact_response'] = array(
+		'status' => $contact_error_case[0], 'body' => array( 'message' => $contact_error_case[1] ),
+	);
+	Enrolment_Processor::enqueue_webhook( payload() );
+	$key = process_key();
+	Enrolment_Processor::process( $key );
+	check( $contact_error_case[2] === job()['status'] && $contact_error_case[3] === job()['error'],
+		'contact error classification requires exact message and an allowed HTTP status' );
+}
+
+$GLOBALS['options'] = array(
+	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 	Mappings::option() => array( 'course_a' => $row_a, 'course_b' => $row_b ),
 );
 Fixture::reset( array(
@@ -470,6 +582,7 @@ Enrolment_Processor::enqueue_webhook( $multi );
 $key = process_key();
 Enrolment_Processor::process( $key );
 check( 'completed' === job()['status'] && 2 === count( Fixture::$records ), 'multi-course order processed independently' );
+check( in_array( 'oac-enrolled-course_b', Fixture::$contact->tags, true ), 'empty course tag override derives from the stable mapping key' );
 check( 2 === count( array_filter( Fixture::$writes, static function ( $write ) { return 'grant' === $write[0]; } ) ), 'grant one offer per mapped line item' );
 check( '2027-03-17' === Fixture::$records[1]->properties->access_expiration_date, 'per-course offer duration applied' );
 

@@ -122,6 +122,19 @@ final class GHL_API {
 		return self::request( $path, $version, $method, $body, true );
 	}
 
+	private static function is_contact_not_found_response( string $path, int $status, $body ): bool {
+		if ( ! preg_match( '~^/contacts/[^/]+$~D', $path ) || ! in_array( $status, array( 400, 404 ), true )
+			|| ! is_string( $body ) ) {
+			return false;
+		}
+		if ( 0 === strcasecmp( trim( $body ), 'Contact not found' ) ) {
+			return true;
+		}
+		$data = json_decode( $body );
+		return is_object( $data ) && is_string( $data->message ?? null )
+			&& 0 === strcasecmp( trim( $data->message ), 'Contact not found' );
+	}
+
 	private static function get( string $path, string $version, bool $student_read = false, bool $store_read = false, bool $processing_read = false ) {
 		$store_read = $store_read || ( 'v3' === $version && Catalogue::syncing() && 0 === strpos( $path, '/products/' ) );
 		$environment_allowed = $processing_read ? Config::enrolment_processing() : Config::staging();
@@ -176,6 +189,9 @@ final class GHL_API {
 
 		$status = (int) wp_remote_retrieve_response_code( $response );
 		if ( $processing && ! in_array( $status, array( 200, 201, 204 ), true ) ) {
+			if ( self::is_contact_not_found_response( $path, $status, wp_remote_retrieve_body( $response ) ) ) {
+				return 'contact_not_found';
+			}
 			return 'http_' . $status;
 		}
 		switch ( $status ) {

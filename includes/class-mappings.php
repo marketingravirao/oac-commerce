@@ -12,7 +12,7 @@ final class Mappings {
 		'lms'     => 'LMS product ID',
 		'offer'   => 'LMS offer ID',
 		'duration' => 'Access duration (days)',
-		'tag'     => 'Enrolment tag',
+		'tag'     => 'Enrolment tag override (optional)',
 		'enum'    => 'Verified CRM course value',
 		'post'    => 'WordPress course post ID (optional)',
 	);
@@ -85,6 +85,16 @@ final class Mappings {
 			&& ( '' === $row['post'] || ( preg_match( '/^[1-9][0-9]*$/D', $row['post'] )
 				&& (string) (int) $row['post'] === $row['post'] && 'course' === get_post_type( (int) $row['post'] )
 				&& in_array( get_post_status( (int) $row['post'] ), $editing ? array( 'publish', 'draft', 'pending', 'future', 'private' ) : array( 'publish' ), true ) ) );
+	}
+
+	public static function effective_tag( array $row ): string {
+		if ( is_string( $row['tag'] ?? null ) && '' !== $row['tag'] ) {
+			return $row['tag'];
+		}
+		$key = $row['key'] ?? null;
+		return is_string( $key ) && preg_match( '/^[a-z][a-z0-9_-]{0,63}$/D', $key )
+			? 'oac-enrolled-' . $key
+			: '';
 	}
 
 	public static function change( string $original, array $input, bool $remove = false ): string {

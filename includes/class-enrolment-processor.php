@@ -301,7 +301,7 @@ final class Enrolment_Processor {
 				'price_id' => $price, 'amount_minor' => $amount,
 				'enrolment_id' => self::enrolment_id( $match['key'], $line, $job['location_id'] . '|' . $job['order_id'] ),
 				'grant' => 'pending', 'record' => 'pending', 'association' => 'pending',
-				'tags' => 'pending', 'contact_type' => 'pending', 'contact_tags' => 'pending',
+				'tags' => 'pending', 'tag_repair' => 'pending', 'contact_type' => 'pending', 'contact_tags' => 'pending',
 				'record_id' => null, 'error' => null,
 			);
 		}
@@ -450,6 +450,9 @@ final class Enrolment_Processor {
 		try {
 			$response = self::api( '/contacts/' . rawurlencode( $job['contact_id'] ), '2021-07-28' );
 		} catch ( \Throwable $error ) {
+			if ( 'contact_not_found' === $error->getMessage() ) {
+				throw new \RuntimeException( 'contact_not_found' );
+			}
 			$code = preg_match( '/^[a-z0-9_]{3,48}$/D', $error->getMessage() ) ? $error->getMessage() : 'failed';
 			throw new \RuntimeException( $operation . '_' . $code );
 		}
@@ -684,7 +687,9 @@ final class Enrolment_Processor {
 				}
 			}
 			unset( $failed_item );
-			$job['status'] = $terminal ? 'quarantined' : ( $job['attempts'] >= self::MAX_ATTEMPTS ? 'failed' : 'retry_wait' );
+			$job['status'] = 'contact_not_found' === $reason
+				? 'manual_review'
+				: ( $terminal ? 'quarantined' : ( $job['attempts'] >= self::MAX_ATTEMPTS ? 'failed' : 'retry_wait' ) );
 			$job['error'] = $reason;
 			$delay = array( 60, 300, 900, 3600 );
 			$job['next_retry_at'] = 'retry_wait' === $job['status']
@@ -949,7 +954,7 @@ final class Enrolment_Processor {
 			}
 			$required_tags = array_values( array_unique( array_merge(
 				array( 'oac-student', 'oac-customer' ),
-				'' !== $mapping['tag'] ? array( $mapping['tag'] ) : array()
+				array( Mappings::effective_tag( $mapping ) )
 			) ) );
 			$updated = self::contact( $job );
 			if ( 'customer' !== strtolower( (string) ( $updated->type ?? '' ) ) ) {
@@ -1011,6 +1016,133 @@ final class Enrolment_Processor {
 		}
 	}
 
+	private static function reprocessable_status( array $job ): bool {
+		return in_array( $job['status'] ?? '', array( 'quarantined', 'retry_wait' ), true )
+			|| ( 'manual_review' === ( $job['status'] ?? '' ) && 'contact_not_found' === ( $job['error'] ?? null ) );
+	}
+
+	public static function repair_tags( string $job_id, int $user_id ): bool {
+		if ( ! current_user_can( 'manage_options' ) || ! Config::enrolment_processing()
+			|| $user_id < 1 || ! preg_match( '/^[a-f0-9]{32}$/D', $job_id ) ) {
+			return false;
+		}
+		foreach ( (array) get_option( self::INDEX, array() ) as $key ) {
+			if ( ! is_string( $key ) || ! preg_match( '/^oac_enrolment_job_[a-f0-9]{64}$/D', $key ) ) {
+				continue;
+			}
+			$job = get_option( $key, null );
+			if ( ! is_array( $job ) || ! hash_equals( $job_id, $job['id'] ?? '' )
+				|| 'completed' !== ( $job['status'] ?? '' ) ) {
+				continue;
+			}
+			if ( ! self::id( $job['location_id'] ?? null ) || Config::ids()['location_id'] !== $job['location_id']
+				|| ! self::id( $job['order_id'] ?? null ) || ! self::id( $job['transaction_id'] ?? null )
+				|| ! self::id( $job['contact_id'] ?? null ) || self::key( $job['location_id'], $job['order_id'] ) !== $key
+				|| empty( $job['items'] ) || ! is_array( $job['items'] ) ) {
+				return false;
+			}
+			$order_lock = 'order_' . substr( $key, strlen( self::JOB_PREFIX ) );
+			if ( ! self::lock( $order_lock, 0 ) ) {
+				return false;
+			}
+			try {
+				wp_cache_delete( $key, 'options' );
+				$job = get_option( $key, null );
+				if ( ! is_array( $job ) || ! hash_equals( $job_id, $job['id'] ?? '' )
+					|| 'completed' !== ( $job['status'] ?? '' )
+					|| ! self::id( $job['location_id'] ?? null ) || Config::ids()['location_id'] !== $job['location_id']
+					|| ! self::id( $job['order_id'] ?? null ) || self::key( $job['location_id'], $job['order_id'] ) !== $key
+					|| ! self::id( $job['transaction_id'] ?? null ) || ! self::id( $job['contact_id'] ?? null )
+					|| empty( $job['items'] ) || ! is_array( $job['items'] ) ) {
+					return false;
+				}
+				$history = (array) ( $job['manual_tag_repairs'] ?? array() );
+				$history[] = array( 'at' => time(), 'user_id' => $user_id, 'status' => 'started', 'error' => null );
+				$repair_index = count( $history ) - 1;
+				$job['manual_tag_repairs'] = $history;
+				self::save( $key, $job );
+				$changed = false;
+				$mappings = Mappings::all();
+				try {
+					foreach ( $job['items'] as &$item ) {
+						if ( ! is_array( $item ) || ! isset( $mappings[ $item['course_key'] ?? '' ] )
+							|| ! Mappings::valid( $mappings[ $item['course_key'] ] )
+							|| 'complete' !== ( $item['grant'] ?? '' ) || 'complete' !== ( $item['record'] ?? '' )
+							|| 'complete' !== ( $item['association'] ?? '' ) ) {
+							throw new \RuntimeException( 'tag_repair_checkpoint' );
+						}
+						$mapping = $mappings[ $item['course_key'] ];
+						$line_lock = 'contact_course_' . hash( 'sha256', $job['location_id'] . '|' . $job['contact_id'] . '|' . $mapping['lms'] );
+						if ( ! self::lock( $line_lock, 0 ) ) {
+							throw new \RuntimeException( 'tag_repair_concurrent_course' );
+						}
+						try {
+							$required_tags = array_values( array_unique( array(
+								'oac-student', 'oac-customer', Mappings::effective_tag( $mapping ),
+							) ) );
+							if ( in_array( '', $required_tags, true ) ) {
+								throw new \RuntimeException( 'tag_repair_mapping' );
+							}
+							$contact = self::contact( $job, 'tag_repair_contact_read' );
+							$missing = array_values( array_diff( $required_tags, (array) ( $contact->tags ?? array() ) ) );
+							if ( $missing ) {
+								$item['tags'] = 'updating';
+								$item['tag_repair'] = 'updating';
+								self::save( $key, $job );
+								$result = self::write(
+									'/contacts/' . rawurlencode( $job['contact_id'] ) . '/tags',
+									'2021-07-28',
+									'POST',
+									array( 'tags' => $missing ),
+									'tag_repair_tags'
+								);
+								if ( 'conflict' === $result ) {
+									$contact = self::contact( $job, 'tag_repair_verify' );
+									if ( array_diff( $required_tags, (array) ( $contact->tags ?? array() ) ) ) {
+										throw new \RuntimeException( 'tag_repair_tags_http_409' );
+									}
+								}
+								$contact = self::contact( $job, 'tag_repair_verify' );
+								if ( array_diff( $required_tags, (array) ( $contact->tags ?? array() ) ) ) {
+									throw new \RuntimeException( 'tag_repair_tags_verify' );
+								}
+								$changed = true;
+							}
+							$item['tags'] = 'complete';
+							$item['tag_repair'] = 'complete';
+							$item['error'] = null;
+							self::save( $key, $job );
+						} finally {
+							self::unlock( $line_lock );
+						}
+					}
+					unset( $item );
+					$job['manual_tag_repairs'][ $repair_index ]['status'] = $changed ? 'completed' : 'no_missing_tags';
+					$job['manual_tag_repairs'][ $repair_index ]['finished_at'] = time();
+					self::save( $key, $job );
+					return true;
+				} catch ( \Throwable $error ) {
+					unset( $item );
+					$reason = preg_match( '/^[a-z0-9_]{3,48}$/D', $error->getMessage() )
+						? $error->getMessage()
+						: 'tag_repair_failed';
+					$job['manual_tag_repairs'][ $repair_index ]['status'] = 'failed';
+					$job['manual_tag_repairs'][ $repair_index ]['finished_at'] = time();
+					$job['manual_tag_repairs'][ $repair_index ]['error'] = $reason;
+					try {
+						self::save( $key, $job );
+					} catch ( \Throwable $save_error ) {
+						return false;
+					}
+					return false;
+				}
+			} finally {
+				self::unlock( $order_lock );
+			}
+		}
+		return false;
+	}
+
 	public static function retry( string $job_id ): bool {
 		if ( ! current_user_can( 'manage_options' ) || ! Config::enrolment_processing()
 			|| ! preg_match( '/^[a-f0-9]{32}$/D', $job_id ) ) {
@@ -1061,7 +1193,7 @@ final class Enrolment_Processor {
 			}
 			$job = get_option( $key, null );
 			if ( ! is_array( $job ) || ! hash_equals( $job_id, $job['id'] ?? '' )
-				|| ! in_array( $job['status'] ?? '', array( 'quarantined', 'retry_wait' ), true ) ) {
+				|| ! self::reprocessable_status( $job ) ) {
 				continue;
 			}
 			if ( ! self::id( $job['location_id'] ?? null ) || Config::ids()['location_id'] !== $job['location_id']
@@ -1077,7 +1209,7 @@ final class Enrolment_Processor {
 				wp_cache_delete( $key, 'options' );
 				$job = get_option( $key, null );
 				if ( ! is_array( $job ) || ! hash_equals( $job_id, $job['id'] ?? '' )
-					|| ! in_array( $job['status'] ?? '', array( 'quarantined', 'retry_wait' ), true )
+					|| ! self::reprocessable_status( $job )
 					|| Config::ids()['location_id'] !== ( $job['location_id'] ?? null ) ) {
 					return false;
 				}
@@ -1131,19 +1263,39 @@ final class Enrolment_Processor {
 			$items = array();
 			foreach ( (array) $job['items'] as $item ) {
 				$items[] = array_intersect_key( $item, array_flip( array(
-					'course_key', 'line_id', 'grant', 'record', 'association', 'tags', 'error',
+					'course_key', 'line_id', 'grant', 'record', 'association', 'tags', 'tag_repair', 'error',
 				) ) );
 			}
 			$manual_history = (array) ( $job['manual_reprocessing'] ?? array() );
 			$last_manual_reprocess = $manual_history ? $manual_history[ count( $manual_history ) - 1 ] : array();
 			$last_manual_at = is_array( $last_manual_reprocess ) && is_int( $last_manual_reprocess['at'] ?? null )
 				&& $last_manual_reprocess['at'] > 0 ? $last_manual_reprocess['at'] : null;
+			$tag_repair_history = (array) ( $job['manual_tag_repairs'] ?? array() );
+			$last_tag_repair = $tag_repair_history ? $tag_repair_history[ count( $tag_repair_history ) - 1 ] : array();
+			$repairable_tags = 'completed' === ( $job['status'] ?? '' ) && ! empty( $items );
+			foreach ( $items as $item ) {
+				$repairable_tags = $repairable_tags && 'complete' === ( $item['grant'] ?? '' )
+					&& 'complete' === ( $item['record'] ?? '' ) && 'complete' === ( $item['association'] ?? '' );
+			}
 			$jobs[] = array(
 				'id' => $job['id'], 'order_id' => $job['order_id'], 'transaction_id' => $job['transaction_id'],
 				'status' => $job['status'], 'attempts' => $job['attempts'], 'error' => $job['error'],
 				'created_at' => $job['created_at'], 'notification' => $job['notification'] ?? 'not_configured',
 				'items' => $items, 'retryable' => 'failed' === $job['status'],
-				'reprocessable' => 'quarantined' === $job['status'],
+				'tags_repairable' => $repairable_tags,
+				'tag_repair_count' => count( $tag_repair_history ),
+				'last_tag_repair' => isset( $last_tag_repair['at'] ) && is_int( $last_tag_repair['at'] )
+					? array(
+						'at' => $last_tag_repair['at'],
+						'user_id' => is_int( $last_tag_repair['user_id'] ?? null ) ? $last_tag_repair['user_id'] : null,
+						'status' => in_array( $last_tag_repair['status'] ?? '', array( 'started', 'completed', 'no_missing_tags', 'failed' ), true )
+							? $last_tag_repair['status'] : 'unknown',
+						'error' => preg_match( '/^[a-z0-9_]{3,48}$/D', $last_tag_repair['error'] ?? '' )
+							? $last_tag_repair['error'] : null,
+					)
+					: null,
+				'reprocessable' => 'quarantined' === $job['status']
+					|| ( 'manual_review' === $job['status'] && 'contact_not_found' === ( $job['error'] ?? null ) ),
 				'retry_nowable' => 'retry_wait' === $job['status'],
 				'next_retry_at' => $job['next_retry_at'] ?? null,
 				'manual_reprocess_count' => count( $manual_history ),
@@ -1217,11 +1369,26 @@ final class Enrolment_Processor {
 				if ( ! is_array( $body ) || array_diff( array_keys( $body ), array( 'revision', 'confirmed' ) )
 					|| ! is_string( $body['revision'] ?? null ) || ! hash_equals( Operations::revision(), $body['revision'] )
 					|| true !== ( $body['confirmed'] ?? null ) ) {
-					return new \WP_Error( 'oac_reprocess_confirmation', 'Confirm reprocessing the quarantined order.', array( 'status' => 400 ) );
+					return new \WP_Error( 'oac_reprocess_confirmation', 'Confirm reprocessing the order.', array( 'status' => 400 ) );
 				}
 				return self::reprocess( $id, (int) get_current_user_id() )
 					? array( 'result' => 'reprocess_scheduled' )
-					: new \WP_Error( 'oac_reprocess_blocked', 'This quarantined order cannot be reprocessed.', array( 'status' => 409 ) );
+					: new \WP_Error( 'oac_reprocess_blocked', 'This order cannot be reprocessed.', array( 'status' => 409 ) );
+			},
+		) );
+		register_rest_route( Rest::NS, '/diagnostics/enrolments/(?P<id>[a-f0-9]{32})/repair-tags', array(
+			'methods' => 'POST', 'permission_callback' => array( Rest::class, 'permission' ),
+			'callback' => static function ( $request ) {
+				$id = $request->get_url_params()['id'] ?? '';
+				$body = $request->get_json_params();
+				if ( ! is_array( $body ) || array_diff( array_keys( $body ), array( 'revision', 'confirmed' ) )
+					|| ! is_string( $body['revision'] ?? null ) || ! hash_equals( Operations::revision(), $body['revision'] )
+					|| true !== ( $body['confirmed'] ?? null ) ) {
+					return new \WP_Error( 'oac_tag_repair_confirmation', 'Confirm the tag-only repair.', array( 'status' => 400 ) );
+				}
+				return self::repair_tags( $id, (int) get_current_user_id() )
+					? array( 'result' => 'tags_verified' )
+					: new \WP_Error( 'oac_tag_repair_blocked', 'Tag repair could not be completed. Review the updated processing status.', array( 'status' => 409 ) );
 			},
 		) );
 	}

@@ -23,6 +23,7 @@ import {
 	RefreshCw,
 	Trash2,
 	Copy,
+	Tags,
 } from 'lucide-react';
 
 const routes = {
@@ -127,6 +128,7 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 	const [loading, setLoading] = useState(false);
 	const [confirming, confirm] = useState(false);
 	const [reprocessing, setReprocessing] = useState('');
+	const [tagRepairing, setTagRepairing] = useState('');
 	const event = hook.events.find((item) => item.id === selected) || hook.events[0];
 	const json = event ? JSON.stringify(event, null, 2) : '';
 	async function copy(text) {
@@ -202,11 +204,17 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 											+ (job.last_manual_reprocess.action === 'retry_now' ? 'Retry now' : 'Reprocess')
 											+ ' · ' + (job.last_manual_reprocess.user_id ? 'admin ' + job.last_manual_reprocess.user_id : 'admin —')
 										: '—',
+									'Manual tag repairs': job.tag_repair_count || 0,
+									'Last tag repair': job.last_tag_repair?.at
+										? date(job.last_tag_repair.at) + ' · ' + job.last_tag_repair.status
+											+ ' · ' + (job.last_tag_repair.user_id ? 'admin ' + job.last_tag_repair.user_id : 'admin —')
+											+ (job.last_tag_repair.error ? ' · ' + job.last_tag_repair.error : '')
+										: '—',
 								}} />
 								{job.items.map((item) => (
 									<div className="enrolment-item" key={item.line_id}>
 										<strong>{item.course_key}</strong>
-										<small>Line {item.line_id} · grant {item.grant} · record {item.record} · association {item.association} · tags {item.tags}</small>
+										<small>Line {item.line_id} · grant {item.grant} · record {item.record} · association {item.association} · tags {item.tags} · tag repair {item.tag_repair || '—'}</small>
 									</div>
 								))}
 								{job.retryable && (
@@ -238,6 +246,27 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 								) : (
 									<Button disabled={busy} onClick={() => setReprocessing(job.id)}>
 										{job.retry_nowable ? 'Retry now' : 'Reprocess order'}
+									</Button>
+								))}
+								{job.tags_repairable && (tagRepairing === job.id ? (
+									<div className="reprocess-confirmation">
+										<p>Add and verify only missing student, customer and course tags. This will not repeat grants, records, associations or notifications.</p>
+										<div className="line">
+											<Button disabled={busy} onClick={async () => {
+												const repaired = await run(
+													'diagnostics/enrolments/' + job.id + '/repair-tags',
+													'POST',
+													{ confirmed: true },
+													'Missing enrolment tags repaired and verified.',
+												);
+												if (repaired) setTagRepairing('');
+											}}>Confirm tag repair</Button>
+											<Button disabled={busy} onClick={() => setTagRepairing('')}>Cancel</Button>
+										</div>
+									</div>
+								) : (
+									<Button disabled={busy} onClick={() => setTagRepairing(job.id)}>
+										<Tags aria-hidden="true" />Repair missing tags
 									</Button>
 								))}
 							</Card>
@@ -522,7 +551,7 @@ export function App({ page }) {
 			return true;
 		} catch (e) {
 			if (saved || e?.code === 'oac_conflict') setData(null);
-			else if (path === 'catalogue/refresh' || path === 'connection') {
+			else if (path === 'catalogue/refresh' || path === 'connection' || path.endsWith('/repair-tags')) {
 				try {
 					await read();
 				} catch {

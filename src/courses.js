@@ -28,7 +28,7 @@ const fields = {
 	lms: 'GHL LMS product ID',
 	offer: 'GHL LMS offer ID',
 	duration: 'Access duration (days)',
-	tag: 'Enrolment tag',
+	tag: 'Enrolment tag override (optional)',
 	enum: 'Verified CRM course enum',
 };
 const blank = {
@@ -44,6 +44,8 @@ const blank = {
 	enum: '',
 	enabled: false,
 };
+const effectiveTag = (mapping) =>
+	mapping.tag || (mapping.key ? 'oac-enrolled-' + mapping.key : 'Generated from stable course key');
 const actions = {
 	add: 'Add course',
 	edit: 'Edit mapping',
@@ -147,11 +149,13 @@ function Editor({ editor, close, run, request, busy, alert }) {
 										label={label}
 										value={form[key]}
 										disabled={key === 'key' && action !== 'add'}
-										required={key !== 'enum' || form.enabled}
+										required={key !== 'tag' && (key !== 'enum' || form.enabled)}
 										onChange={(value) => change({ [key]: value })}
 										help={
 											key === 'key'
 												? 'Permanent. Start with a lowercase letter. Use lowercase letters, numbers, _ or -.'
+												: key === 'tag'
+													? 'Effective enrolment tag: ' + effectiveTag(form)
 												: undefined
 										}
 									/>
@@ -263,6 +267,11 @@ export default function Courses({ data, busy, run, request, alert }) {
 					  String(r.quote.amount_minor % 100).padStart(2, '0') +
 					  ' INR'
 					: '—',
+		],
+		[
+			'Enrolment tag',
+			(r) => effectiveTag(r.mapping),
+			(r) => <code>{effectiveTag(r.mapping)}</code>,
 		],
 		[
 			'Status',
