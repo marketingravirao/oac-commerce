@@ -1,5 +1,13 @@
 # OAC Commerce development status
 
+## India GST display | local, 18 December 2026
+
+Customer course prices now state “+ 18% GST for students based in India”, using the owner-confirmed policy. Cart responses include separate India estimates for all selected and payable courses, with subtotal, GST and estimated total; base-price cart/session contracts are unchanged. Integer-paise calculations round per course. Master example: INR 15,499.00 + INR 2,789.82 = INR 18,288.82. Course enrolment panels and cart explain that international transaction/conversion fees may be charged by the provider or issuing bank. Cart copy distinguishes the India estimate from final location-dependent checkout taxes.
+
+No GHL tax settings, payment logic, production data or deployments were changed. This does not establish that GHL currently exempts international billing locations. Before release, verify India and international checkout responses: existing payment confirmation and enrolment validation compare base line totals with the order total, so taxed orders may enter review. A payment-validation change requires actual applied-tax/order evidence; a country-conditional display estimate must not become the authoritative amount charged.
+
+Local checks cover GST arithmetic, rounding, multi-course and unavailable totals, overflow, API cart summaries, real theme rendering, and cart widths 1280/390/320. See `tests/taxes.php` and `tests/taxes-ui.cjs`. Live checkout remains unverified.
+
 ## Embedded native GHL checkout · Local implementation
 
 The staging-only `/checkout/` and `/order-confirmation/` pages are plugin-owned shortcodes using the existing theme page wrapper; missing pages are created additively and existing content is never overwritten. The cart routes to the local checkout page with a short-lived, single-use token and an opaque account-bound resume context; its URL validator allows only that context parameter and the token fragment. Refreshing `/checkout/` reissues a token through a same-origin, nonce-protected endpoint after revalidating the customer, cart, live catalogue and course eligibility; confirmed or unsafe payment states block reopening. A pending provider response is not a guarantee against duplicate payment. The authorized cart replaces the GHL cart storage before the iframe is revealed. A responsive loading state, origin-and-source-validated height/readiness messages, and a one-time external checkout fallback are included.

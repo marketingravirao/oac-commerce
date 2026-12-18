@@ -92,7 +92,7 @@ $admin = false;
 $db[ $opt ]['time'] -= 172800;
 $old = $db[ $opt ];
 $count = $calls;
-check( 'INR 100.00' === Catalogue::course_price( '', 42 ) && $count === $calls, 'local course price after two days' );
+check( 'INR 100.00 + 18% GST for students based in India' === Catalogue::course_price( '', 42 ) && $count === $calls, 'local course price and conditional GST after two days' );
 $read = array( 'op' => 'read' );
 $temp['oac_account_state_17'] = array( 'predictive' => 'eligible' );
 $empty = Cart::handle( $read );

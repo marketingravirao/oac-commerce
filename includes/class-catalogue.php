@@ -5,6 +5,32 @@ defined( 'ABSPATH' ) || exit;
 
 final class Catalogue {
 	private const EVENT = 'oac_daily_catalogue_sync';
+	// Display policy only. GHL owns billing location and final payment charges.
+	private const INDIA_GST_PERCENT = 18;
+
+	public static function india_estimate( int $amount ): array {
+		$tax = intdiv( $amount, 100 ) * self::INDIA_GST_PERCENT
+			+ intdiv( ( $amount % 100 ) * self::INDIA_GST_PERCENT + 50, 100 );
+		return array( 'subtotal_minor' => $amount, 'tax_minor' => $tax,
+			'total_minor' => $amount <= PHP_INT_MAX - $tax ? $amount + $tax : null );
+	}
+
+	public static function tax_label( array $course = array() ): string {
+		return '+ ' . self::INDIA_GST_PERCENT . '% GST for students based in India';
+	}
+
+	public static function totals( array $keys, array $courses ): array {
+		$out = array( 'subtotal_minor' => 0, 'tax_minor' => 0, 'total_minor' => 0 );
+		foreach ( $keys as $key ) {
+			$amount = $courses[ $key ]['amount_minor'] ?? null;
+			$estimate = is_int( $amount ) && $amount >= 0 ? self::india_estimate( $amount ) : array();
+			foreach ( $out as $field => $value ) {
+				$part = $estimate[ $field ] ?? null;
+				$out[ $field ] = null === $value || null === $part || $value > PHP_INT_MAX - $part ? null : $value + $part;
+			}
+		}
+		return $out;
+	}
 
 	public static function option(): string {
 		return 'oac_snapshot_' . hash( 'sha256', serialize( Config::ids() ) );
@@ -45,7 +71,7 @@ final class Catalogue {
 		foreach ( Mappings::all() as $key => $row ) {
 			if ( '' !== $row['post'] && (string) $post === $row['post'] ) {
 				$amount = self::storefront()[ $key ]['amount_minor'] ?? null;
-				return null === $amount ? '' : sprintf( 'INR %d.%02d', intdiv( $amount, 100 ), $amount % 100 );
+				return null === $amount ? '' : sprintf( 'INR %d.%02d', intdiv( $amount, 100 ), $amount % 100 ) . ' ' . self::tax_label();
 			}
 		}
 		return $value;
@@ -124,6 +150,7 @@ final class Catalogue {
 		$public = array();
 		foreach ( $data['courses'] ?? array() as $key => $course ) {
 			$public[ $key ] = array_intersect_key( $course, array_flip( array( 'key', 'name', 'amount_minor', 'currency' ) ) );
+			$public[ $key ]['tax_label'] = self::tax_label();
 			$public[ $key ]['post'] = (int) ( $course['post'] ?? 0 );
 		}
 		return $public;

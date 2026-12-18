@@ -91,12 +91,14 @@
 			if (selected && course && cart.items[key] !== course.amount_minor)
 				details.append(part('small', 'warning', 'Previously ' + money(cart.items[key])));
 			const action = button(selected ? 'Remove' : 'Add to cart', selected ? 'remove' : 'add', key);
+			const price = part('strong', 'price', course ? money(course.amount_minor) : '\u2014');
+			if (course) details.append(part('small', 'tax-note', course.tax_label ?? '+ 18% GST for students based in India'));
 			action.setAttribute('aria-label', selected ? 'Remove ' + name : 'Add to cart · ' + name);
 			action.className = selected ? 'oc-remove' : 'oc-add';
 			row.append(
 				cover,
 				details,
-				part('strong', 'price', course ? money(course.amount_minor) : '—'),
+				price,
 				action,
 			);
 			(selected ? list : extras).append(row);
@@ -127,11 +129,19 @@
 		else {
 			const total = part('div', 'total');
 			const payable = cart.student?.verified && !cart.changed ? cart.payable_total_minor : cart.total_minor;
+			const summary = (cart.student?.verified && !cart.changed ? cart.payable_summary : cart.summary) || {};
+			const subtotal = part('div', 'subtotal');
+			subtotal.append(node('span', 'Subtotal'), node('span', money(summary.subtotal_minor ?? payable)));
+			const taxes = part('div', 'taxes');
+			taxes.append(node('span', 'GST (18%, India)'), node('span', summary.tax_minor == null ? 'Calculated at checkout' : money(summary.tax_minor)));
+			bag.append(subtotal, taxes);
 			total.append(
-				node('strong', cart.changed ? 'Updated total' : 'Total'),
-				node('strong', null === payable ? 'Review cart' : money(payable)),
+				node('strong', cart.changed ? 'Updated estimate' : 'Estimated total'),
+				node('strong', null === payable ? 'Review cart' : summary.total_minor == null ? 'Confirmed at checkout' : money(summary.total_minor)),
 			);
 			bag.append(total);
+			bag.append(part('p', 'tax-note', 'This estimate includes 18% GST for students based in India. Final taxes are confirmed at checkout based on billing location.'));
+			bag.append(part('p', 'tax-note', 'International payments may incur additional transaction and currency conversion fees charged by the payment provider or issuing bank. These fees are not included in this estimate.'));
 			if (cart.changed)
 				bag.append(
 					part('p', 'warning', 'Prices have changed. Review the updated amounts.'),

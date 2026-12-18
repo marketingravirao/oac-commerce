@@ -274,6 +274,8 @@ final class Cart {
 						'student' => $student, 'remaining' => 0, 'csrf' => $csrf, 'revision' => self::revision( $items, $courses ),
 						'courses' => $courses, 'items' => $items, 'currency' => 'INR', 'changed' => $changed, 'total_minor' => $total,
 						'payable_items' => $payable_items, 'payable_total_minor' => $payable_total,
+						'summary' => Catalogue::totals( array_keys( $items ), $courses ),
+						'payable_summary' => Catalogue::totals( array_keys( $payable_items ), $courses ),
 						'status' => 409,
 					);
 				}
@@ -290,6 +292,8 @@ final class Cart {
 				'courses' => $courses, 'items' => $items, 'currency' => 'INR',
 				'changed' => $changed, 'total_minor' => $total,
 				'payable_items' => $payable_items, 'payable_total_minor' => $payable_total,
+				'summary' => Catalogue::totals( array_keys( $items ), $courses ),
+				'payable_summary' => Catalogue::totals( array_keys( $payable_items ), $courses ),
 			);
 		} finally {
 			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );

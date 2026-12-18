@@ -46,6 +46,7 @@ verify( 0 === $empty['total_minor'] && 4 === count( $empty['courses'] ), 'empty 
 verify( ! isset( $empty['courses']['master']['product'] ) && 'blocked' === GHL_API::products(), 'public projection and private client' );
 $guest_cart = cart_call( $empty, 'add', 'master' );
 verify( 1500001 === $guest_cart['total_minor'], 'guest selection and total' );
+verify( array( 'subtotal_minor' => 1500001, 'tax_minor' => 270000, 'total_minor' => 1770001 ) === $guest_cart['summary'], 'guest GST estimate is separate from base checkout amount' );
 verify( 401 === cart_call( $guest_cart, 'checkout' )['status'], 'guest checkout requires verification' );
 $cart_user = 17;
 $claimed = Cart::handle( $read );
