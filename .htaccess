@@ -1,5 +1,13 @@
 # OAC Commerce - Protect internal development files
 
+# The GHL checkout (store subdomain) loads the bridge script from this site.
+<IfModule mod_headers.c>
+  <Files "ghl-checkout-bridge.js">
+    Header always set Access-Control-Allow-Origin "https://store.onlineastrologyclasses.com"
+    Header always set Vary "Origin"
+  </Files>
+</IfModule>
+
 <IfModule mod_rewrite.c>
     RewriteEngine On
     RewriteRule ^(\.git|docs|tests|node_modules|src|scripts|coverage|dist|\.tools)(/|$) - [F,L,NC]

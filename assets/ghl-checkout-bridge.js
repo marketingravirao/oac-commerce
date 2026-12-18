@@ -2,10 +2,12 @@
 	'use strict';
 	// The WordPress site that serves this file is the site that issued the checkout.
 	// GHL loads it as <script src="https://SITE/wp-content/plugins/oac-commerce/assets/ghl-checkout-bridge.js">.
+	// If GHL fetches and runs the code instead, there is no script element to read, so use the live site.
+	var DEFAULT_SITE = 'https://onlineastrologyclasses.com';
 	var script = document.currentScript || document.querySelector('script[src*="/oac-commerce/assets/ghl-checkout-bridge.js"]');
 	var siteOrigin;
 	try {
-		siteOrigin = new URL(script && script.src).origin;
+		siteOrigin = new URL(script && script.src ? script.src : DEFAULT_SITE).origin;
 	} catch (error) {
 		return;
 	}
