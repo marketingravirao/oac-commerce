@@ -6,6 +6,9 @@
 		Math.floor(minor / 100).toLocaleString('en-IN') +
 		'.' +
 		String(minor % 100).padStart(2, '0');
+	const courseTemplates = new Map(
+		Array.from(document.querySelectorAll('template[data-cart-course]'), (el) => [Number(el.dataset.cartCourse), el]),
+	);
 	const inlineAuth = document.querySelector('.oac-inline-auth');
 	let cart, busy = false;
 	let pendingPostAdd = 0;
@@ -33,7 +36,7 @@
 		}
 		const layout = part('div', 'layout'),
 			list = part('section', 'items'),
-			extras = part('details', 'extras'),
+			extras = part('section', 'extras'),
 			bag = part('aside', 'summary');
 		document.querySelectorAll('[data-oac-cart-count]').forEach((badge) => {
 			const count = Object.keys(cart.items).length;
@@ -43,7 +46,9 @@
 		const keys = Object.keys(cart.items),
 			covers = JSON.parse(root.dataset.covers || '{}');
 		const status = part('p', 'feedback', feedback);
-		list.append(part('h2', 'heading', keys.length === 1 ? '1 course' : keys.length + ' courses'));
+		const heading = part('h2', 'heading', 'Selected courses');
+		heading.append(part('span', 'count', String(keys.length)));
+		list.append(heading);
 		status.setAttribute('role', 'status');
 		status.tabIndex = -1;
 		list.setAttribute('aria-label', 'Selected courses');
@@ -52,7 +57,13 @@
 				name = course?.name || key;
 			const row = part('div', 'row'),
 				cover = part('span', 'cover', name.slice(0, 1).toUpperCase());
-			if (covers[key]) {
+			cover.setAttribute('aria-hidden', 'true');
+			const template = courseTemplates.get(course?.post);
+			const meta = template?.dataset;
+			if (meta?.level) {
+				cover.dataset.level = meta.level;
+				cover.replaceChildren(template.content.cloneNode(true));
+			} else if (covers[key]) {
 				const image = node('img');
 				image.alt = '';
 				image.loading = 'lazy';
@@ -61,7 +72,14 @@
 				cover.append(image);
 			}
 			const details = part('div', 'details');
-			details.append(node('h3', name));
+			const title = node('h3');
+			if (meta?.href) {
+				const link = node('a', name);
+				link.href = meta.href;
+				title.append(link);
+			} else title.textContent = name;
+			if (meta?.level) details.append(part('small', 'level', 'Level ' + meta.level + ' \u00b7 ' + meta.lessons));
+			details.append(title);
 			const state = selected && cart.student?.courses?.[key];
 			const notes = {
 				owned: 'Already enrolled',
@@ -87,14 +105,17 @@
 			const empty = part('div', 'empty');
 			const browse = node('a', 'Browse courses →');
 			browse.href = '/our-courses/';
-			empty.append(node('h2', 'Your cart is empty'), browse);
+			empty.append(node('h2', 'Your cart is empty'), node('p', 'Choose a course to begin your studies.'), browse);
 			root.replaceChildren(empty, status);
 			return;
 		}
 		keys.forEach((key) => line(key, true));
 		const available = Object.keys(cart.courses).filter((key) => !keys.includes(key));
 		if (available.length) {
-			extras.append(part('summary', 'more', 'Add another course'));
+			extras.setAttribute('aria-label', 'Additional courses');
+			extras.append(part('h2', 'more', 'Add another course'));
+			const rank = (key) => Number(courseTemplates.get(cart.courses[key].post)?.dataset.level || Infinity);
+			available.sort((a, b) => rank(a) - rank(b));
 			available.forEach((key) => line(key, false));
 		}
 		bag.append(node('h2', 'Order summary'));
@@ -118,8 +139,8 @@
 				);
 			else bag.append(studentPanel(cart.student || {}));
 		}
-		if (available.length) list.append(extras);
 		layout.append(list, bag);
+		if (available.length) layout.append(extras);
 		root.replaceChildren(layout, status);
 	}
 	function studentPanel(student) {
@@ -183,7 +204,7 @@
 					{
 						send: 'Sending code…',
 						verify: 'Verifying code…',
-						checkout: 'Validating GHL checkout…',
+						checkout: 'Preparing checkout…',
 						change_email: 'Changing email…',
 					}[op] || 'Updating cart…';
 		});

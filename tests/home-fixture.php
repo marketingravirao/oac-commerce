@@ -15,6 +15,12 @@ namespace {
 	function esc_html_e( $s ) { echo esc_html( $s ); }
 	function esc_attr_e( $s ) { echo esc_attr( $s ); }
 	function get_field( $name, $id ) { return 'course_lesson_count' === $name ? '7 lessons' : ''; }
+	function get_theme_file_path( $path ) { return $GLOBALS['theme'] . ltrim( $path, '/' ); }
+	function sanitize_key( $key ) { return $key; }
+	function get_posts( $args ) { return array_map( static fn( $id ) => (object) array( 'ID' => $id ), array( 42, 43, 44, 45 ) ); }
+	function get_post_meta( $id, $key, $single ) { return array( 42 => 'master-of-astrology', 43 => 'predictive-astrologer', 44 => 'professional-astrologer', 45 => 'guru-of-astrology' )[ $id ] ?? ''; }
+	function get_header() {}
+	function get_footer() {}
 	function get_the_title( $id ) { return oac_course_data( $id )['name']; }
 	function get_permalink( $id ) { return '/courses/test/'; }
 	function get_post_type_archive_link( $type ) { return '/our-courses/'; }
@@ -28,15 +34,12 @@ namespace {
 	$products[0]['name'] = 'Master of Astrology';
 	$amount = 15499;
 	\OAC\Commerce\Catalogue::read( true );
-	$args = array( 'courses' => array( (object) array( 'ID' => 42 ) ) );
 	foreach ( array( 'owned' => 'Continue Learning', 'review' => 'Enrollment under review', 'eligible' => 'oac_post=42' ) as $state => $label ) {
 		$temp['oac_account_state_17'] = array( 'predictive' => $state );
 		\OAC\Commerce\check( str_contains( oac_course_action( 42 ), $label ), $state );
 	}
 	if ( isset( $argv[1] ) ) {
 		function get_query_var( $key, $default ) { return $GLOBALS['argv'][1]; }
-		function get_header() {}
-		function get_footer() {}
 		function nocache_headers() {}
 		function is_user_logged_in() { return ! in_array( $GLOBALS['argv'][1], array( 'login', 'cart' ), true ); }
 		function wp_get_current_user() { return (object) array( 'ID' => 17, 'roles' => array( 'oac_customer' ), 'first_name' => 'Ananya', 'user_email' => 'student@example.test' ); }
@@ -47,5 +50,5 @@ namespace {
 	}
 	$guest = true;
 	oac_account_auth_markup();
-	require $theme . 'template-parts/sections/home/courses.php';
+	require $theme . 'archive-course.php';
 }

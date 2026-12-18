@@ -15,7 +15,7 @@ const assert = require('node:assert/strict');
 		page.setDefaultTimeout(6000);
 		await page.goto('https://example.test/');
 		await page.setContent(markup);
-		assert(markup.includes('Master of Astrology') && markup.includes('₹15,499') && markup.includes('7 lessons'));
+		assert(markup.includes('Master of Astrology') && markup.includes('₹15,499') && markup.includes('16 lessons'));
 		const mockGuest = async () => {
 			await page.addStyleTag({ path:'../oac-theme/assets/css/account.css' });
 			await page.evaluate(() => {
@@ -23,7 +23,16 @@ const assert = require('node:assert/strict');
 				window.fetch = async (_,args) => {
 					const op = args.body.get('op');
 					if (op === 'add') sessionStorage.setItem('selected','yes');
-					const data = {items:sessionStorage.selected ? {master:1549900} : {}, courses:{master:{name:'Master of Astrology',post:42,amount_minor:1549900}}, csrf:'test',revision:'one',total_minor:1549900,student:{verified:false}};
+					const data = {
+						items: sessionStorage.selected ? {master:1549900} : {},
+						courses: {
+							master: {name:'Master of Astrology', post:42, amount_minor:1549900},
+							guru: {name:'Guru of Astrology', post:45, amount_minor:2099900},
+							professional: {name:'Professional Astrology', post:44, amount_minor:1249900},
+							predictive: {name:'Predictive Astrology', post:43, amount_minor:999900},
+						},
+						csrf:'test', revision:'one', total_minor:1549900, student:{verified:false},
+					};
 					return {ok:true,json:async()=>op==='send'?{message:'sent'}:op==='verify'?{authenticated:true}:data};
 				};
 			});
@@ -42,11 +51,19 @@ const assert = require('node:assert/strict');
 		await page.addScriptTag({ path: 'assets/cart.js' });
 		await page.waitForSelector('.oc-summary [name=email]',{visible:true});
 		assert((await page.evaluate(() => document.body.innerText)).includes('15,499.00'));
-		for (const width of [1280,390]) {
+		assert.deepEqual(await page.$$eval('.oc-extras .oc-cover', covers => covers.map(c => c.dataset.level)), ['1','2','4']);
+		assert.equal(await page.$$eval('.oc-extras .oc-add', buttons => buttons.filter(b => b.offsetHeight >= 44).length), 3);
+		for (const width of [1280,960,768,390,320]) {
 			await page.setViewport({width,height:844});
-			await page.screenshot({path:'node_modules/.cache/cart-'+width+'.png',fullPage:true});
+			assert(await page.evaluate(() => {
+				const summary = document.querySelector('.oc-summary').getBoundingClientRect();
+				const extras = document.querySelector('.oc-extras').getBoundingClientRect();
+				return summary.left >= extras.right || summary.bottom <= extras.top;
+			}));
+			if ([1280,390].includes(width)) await page.screenshot({path:'node_modules/.cache/cart-'+width+'.png',fullPage:true});
 			assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 		}
+		await page.setViewport({width:390,height:844});
 		await page.type('[name=email]', 'student@example.test');
 		await page.click('[data-oac-auth-send] button');
 		await page.waitForSelector('[name=code]', {visible:true});
@@ -90,7 +107,7 @@ const assert = require('node:assert/strict');
 		const wait = (t) => page.waitForFunction((s) => document.body.innerText.includes(s), {}, t);
 		await wait('Add another course');
 		assert(!page.url().includes('oac_post'));
-		await page.click('.oc-extras summary');
+		assert(await page.$eval('.oc-extras .oc-add', button => button.offsetHeight >= 44));
 		await page.click('button[aria-label$="Predictive"]');
 		await wait('25,498.00');
 		assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
