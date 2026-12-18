@@ -1,0 +1,59 @@
+﻿/* Paste into GHL checkout Custom CSS. Keep existing checkout scripts. */
+@import url("https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&family=Instrument+Serif&display=swap");
+#section-pRuAypC9AkN {
+ --ink:#111833; --muted:#505668; --paper:#fffcf6; --gold:#b08a45; --line:rgba(122,90,38,.28); --red:#a63826; --pad:clamp(18px,3vw,32px);
+ background:#ece8e1!important; color:var(--ink); padding:clamp(20px,4vw,48px) 0!important;
+ font:400 16px/1.55 "Hanken Grotesk",Arial,sans-serif!important;
+}
+#section-pRuAypC9AkN :is(.inner,.c-row,.c-column,.c-store-checkout) { min-width:0; }
+#section-pRuAypC9AkN > .inner { width:100%!important; max-width:1280px!important; padding-inline:clamp(12px,3vw,32px)!important; margin-inline:auto!important; box-sizing:border-box; }
+#row-HvD0IMvCP-J,#col-aCZkujRJ2E9,#section-pRuAypC9AkN .c-store-checkout { padding:0!important; margin:0!important; width:100%!important; }
+#section-pRuAypC9AkN .hl-store-checkout-container { display:grid!important; grid-template-columns:minmax(0,1.45fr) minmax(0,1fr)!important; align-items:start!important; gap:clamp(20px,4vw,48px)!important; padding:0!important; width:100%!important; font:inherit!important; }
+#section-pRuAypC9AkN .hl-store-checkout-container > * { box-sizing:border-box; min-width:0!important; width:100%!important; max-width:none!important; margin:0!important; background:var(--paper)!important; border:1px solid var(--line)!important; border-radius:12px!important; padding:var(--pad)!important; box-shadow:0 8px 32px #1118330a!important; }
+#section-pRuAypC9AkN .checkout-heading { color:var(--ink)!important; font:400 clamp(28px,3vw,36px)/1.15 "Instrument Serif",Georgia,serif!important; margin:0 0 24px!important; padding:0!important; }
+#section-pRuAypC9AkN .checkout-heading:empty { margin:0!important; }
+#section-pRuAypC9AkN .checkout-form { padding:0!important; margin:0!important; }
+#section-pRuAypC9AkN .checkout-form > div { margin-block:0 18px!important; min-width:0; }
+#section-pRuAypC9AkN .input-label { margin-bottom:7px!important; color:var(--ink)!important; font:600 15px/1.4 "Hanken Grotesk",Arial,sans-serif!important; }
+#section-pRuAypC9AkN :is(input.form-input,select,textarea) { box-sizing:border-box; width:100%!important; min-width:0!important; min-height:50px!important; border:1px solid #aaa294!important; border-radius:6px!important; padding:12px 14px!important; background:#fff!important; color:var(--ink)!important; font:400 16px/1.5 "Hanken Grotesk",Arial,sans-serif!important; box-shadow:none!important; }
+#section-pRuAypC9AkN input.form-input::placeholder { color:#747780!important; opacity:1; }
+#section-pRuAypC9AkN input[name="Search"] { padding-right:44px!important; }
+#section-pRuAypC9AkN :is(input,select,textarea,a,button):focus-visible { outline:2px solid var(--gold)!important; outline-offset:3px; }
+#section-pRuAypC9AkN .required-field { color:var(--red)!important; }
+#section-pRuAypC9AkN .ec-sa-signin-nudge { display:block; padding-bottom:18px!important; color:var(--red)!important; font-size:14px!important; text-underline-offset:4px; }
+#section-pRuAypC9AkN .payment-container { padding-top:26px!important; margin-top:12px!important; border-top:1px solid var(--line); }
+#section-pRuAypC9AkN .terms-conditions-wrapper { align-items:flex-start!important; gap:10px!important; margin-block:20px!important; font:400 14px/1.6 "Hanken Grotesk",Arial,sans-serif!important; }
+#section-pRuAypC9AkN #terms-conditions-input { flex:0 0 20px; width:20px; height:20px; margin-top:2px; accent-color:var(--ink); }
+#section-pRuAypC9AkN .terms-conditions-text a { color:var(--red)!important; text-decoration:underline; text-underline-offset:3px; }
+#section-pRuAypC9AkN .payment-btn { width:100%!important; min-height:54px!important; padding:14px 18px!important; border:0!important; border-radius:6px!important; background:var(--red)!important; color:#fff!important; font:600 17px/1.4 "Hanken Grotesk",Arial,sans-serif!important; white-space:normal!important; text-overflow:clip!important; box-shadow:none!important; }
+#section-pRuAypC9AkN .payment-btn:not(:disabled):hover { background:var(--ink)!important; }
+#section-pRuAypC9AkN .payment-btn:disabled { opacity:.55!important; cursor:not-allowed!important; }
+#section-pRuAypC9AkN .order-form-footer { color:var(--muted)!important; font-size:13px!important; }
+#section-pRuAypC9AkN .cart-summary-heading-container { margin:calc(-1 * var(--pad)) calc(-1 * var(--pad)) 22px!important; padding:22px var(--pad)!important; background:var(--ink)!important; border-bottom:3px solid var(--gold)!important; border-radius:11px 11px 0 0!important; color:#fff7e7!important; gap:12px; }
+#section-pRuAypC9AkN .hl-cart-heading { color:#fff7e7!important; font:400 30px/1.2 "Instrument Serif",Georgia,serif!important; }
+#section-pRuAypC9AkN .cart-summary-heading-container :is(.edit-cart,.heading-total-amount) { color:#fff7e7!important; }
+#section-pRuAypC9AkN .edit-cart { min-height:44px; display:inline-flex; align-items:center; }
+#section-pRuAypC9AkN .edit-cart-icon { filter:brightness(0) invert(1); }
+#section-pRuAypC9AkN .chevron { border-color:#fff7e7!important; }
+#section-pRuAypC9AkN .cart-details-container { padding:0!important; }
+#section-pRuAypC9AkN .cart-item-checkout-wrapper { padding:18px 0!important; }
+#section-pRuAypC9AkN .cart-item-border-bottom { border-bottom:1px solid var(--line)!important; }
+#section-pRuAypC9AkN .hl-cart-item { gap:14px!important; align-items:center!important; }
+#section-pRuAypC9AkN .product-item { min-width:0; gap:14px!important; align-items:center!important; }
+#section-pRuAypC9AkN .hl-cart-product-image { flex:0 0 64px!important; width:64px!important; height:64px!important; object-fit:cover!important; border:1px solid var(--line); border-radius:8px!important; }
+#section-pRuAypC9AkN .product-name-container { min-width:0; }
+#section-pRuAypC9AkN .hl-cart-checkout-product-name { display:block!important; white-space:normal!important; overflow:visible!important; overflow-wrap:anywhere; -webkit-line-clamp:unset!important; color:var(--ink)!important; font:600 16px/1.4 "Hanken Grotesk",Arial,sans-serif!important; }
+#section-pRuAypC9AkN .hl-cart-checkout-product-price { color:var(--muted)!important; font-size:14px!important; }
+#section-pRuAypC9AkN :is(.cart-subtotal,.cart-total) { gap:12px; padding-block:14px!important; font-variant-numeric:tabular-nums; color:var(--ink)!important; }
+#section-pRuAypC9AkN .cart-total { border-top:1px solid var(--line)!important; }
+#section-pRuAypC9AkN .total-amount { color:var(--ink)!important; font-size:23px!important; font-weight:700!important; }
+#section-pRuAypC9AkN .hl-divider { border-color:var(--line)!important; }
+@media(max-width:900px) {
+ #section-pRuAypC9AkN .hl-store-checkout-container { grid-template-columns:minmax(0,1fr)!important; }
+}
+@media(max-width:480px) {
+ #section-pRuAypC9AkN { --pad:16px; }
+ #section-pRuAypC9AkN .hl-cart-product-image { flex-basis:48px!important; width:48px!important; height:48px!important; }
+ #section-pRuAypC9AkN .hl-cart-item,#section-pRuAypC9AkN .product-item { gap:10px!important; }
+ #section-pRuAypC9AkN .hl-cart-heading { font-size:27px!important; }
+}
