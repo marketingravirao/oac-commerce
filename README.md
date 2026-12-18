@@ -1,4 +1,4 @@
-# OAC Commerce 1.0.0 (live)
+# OAC Commerce 1.0.1 (live)
 
 `main` is the live build. It runs on the site it is installed on and accepts **live payments only**. The earlier staging build, which accepted only Razorpay test payments, is kept on the `oac-commerce-test-mode` branch.
 
@@ -11,6 +11,8 @@
 | Enrolment flags | `OAC_COMMERCE_ENROLMENT_ENABLED`, `OAC_COMMERCE_TEST_ENROLMENT_ENABLED`, `OAC_COMMERCE_ENROLMENT_START_AT` | `OAC_COMMERCE_ENROLMENT_ENABLED` and `OAC_COMMERCE_ENROLMENT_START_AT` |
 | GST | Charge had to equal the course prices | Charge may be the course prices (no tax) or the prices plus at most 18% GST, with one paisa rounding allowance per course. GHL decides the tax by billing location. Anything else goes to review. |
 | GHL bridge script | Staging address written into the file | Uses the address it is loaded from. The "Return to your cart" link now goes to `/cart/`. |
+
+1.0.1 also asks GHL for live payments only (`paymentMode=live`) whenever it lists orders or transactions, so test orders on the same contact cannot block or confuse a live confirmation, and the GHL checkout snippet loads the bridge from the live site.
 
 `Config::staging()` remains as an alias of `Config::active()` so the theme keeps working.
 
@@ -27,12 +29,12 @@
    ```
    WordPress Address and Site Address must both be `https://` on the same host.
 2. **Server cron**: if WP-Cron is disabled, run `wp cron event run --due-now` every minute, as on staging.
-3. **Install** `oac-commerce-1.0.0.zip` together with the theme that uses it. Activate. `/checkout/` and `/order-confirmation/` are created if missing.
+3. **Install** `oac-commerce-1.0.1.zip` and `oac-theme-1.4.0.zip` (the theme with the GST price labels). Activate. `/checkout/` and `/order-confirmation/` are created if missing.
 4. **OAC Commerce → Settings**: save the live location ID and the **live store ID**, set the **live checkout URL** (must be on `app.onlineastrologyclasses.com` or `store.onlineastrologyclasses.com`), then **Test saved location**.
 5. **OAC Commerce → Courses**: **Refresh catalogue**, check all prices against GHL, confirm each course's LMS product/offer and CRM value, then enable the courses.
 6. **GHL live checkout page**:
-   - Load the bridge from the live site: `<script src="https://LIVE-SITE/wp-content/plugins/oac-commerce/assets/ghl-checkout-bridge.js"></script>` (replace the staging reference).
-   - Paste `docs/ghl-checkout-design.css`.
+   - Load the bridge from the live site: `<script src="https://LIVE-SITE/wp-content/plugins/oac-commerce/assets/ghl-checkout-bridge.js"></script>` (replace the staging reference). The host must be exactly the WordPress Address host, with or without `www` as configured.
+   - Paste `docs/ghl-checkout-snippet.html`, which holds the script line and the design. Its styles target `#section-pRuAypC9AkN`, the section of the original checkout page. If the live checkout is a different GHL page, replace that ID with the live section's ID, or the checkout loses its styling.
    - Set the post-payment redirect to `https://LIVE-SITE/order-confirmation/`.
    - Remove any old `?oac_test=cart` test script.
 7. **GHL payment webhook**: point it at `https://LIVE-SITE/wp-json/oac-commerce/v1/webhooks/payment` with the new `X-OAC-Webhook-Secret` header.

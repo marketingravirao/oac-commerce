@@ -360,7 +360,7 @@ final class Enrolment_Processor {
 		$total = null;
 		for ( $offset = 0; $offset < 1000; $offset += 10 ) {
 			$query = http_build_query( array(
-				'altId' => $job['location_id'], 'altType' => 'location',
+				'altId' => $job['location_id'], 'altType' => 'location', 'paymentMode' => 'live',
 				'entityId' => $job['order_id'], 'limit' => 10, 'offset' => $offset,
 			), '', '&', PHP_QUERY_RFC3986 );
 			$page = self::api( '/payments/transactions?' . $query, 'v3' );
@@ -1429,7 +1429,7 @@ final class Enrolment_Processor {
 		}
 		for ( $page_count = 0; $page_count < 5; ++$page_count ) {
 			$query = http_build_query( array(
-				'altId' => Config::ids()['location_id'], 'altType' => 'location',
+				'altId' => Config::ids()['location_id'], 'altType' => 'location', 'paymentMode' => 'live',
 				'limit' => 10, 'offset' => $state['offset'],
 			), '', '&', PHP_QUERY_RFC3986 );
 			try {
@@ -1516,7 +1516,7 @@ final class Enrolment_Processor {
 		$seen = array();
 		for ( $offset = 0; $offset < 1000; $offset += 10 ) {
 			$query = http_build_query( array(
-				'altId' => $location, 'altType' => 'location', 'entityId' => $order, 'limit' => 10, 'offset' => $offset,
+				'altId' => $location, 'altType' => 'location', 'paymentMode' => 'live', 'entityId' => $order, 'limit' => 10, 'offset' => $offset,
 			), '', '&', PHP_QUERY_RFC3986 );
 			$page = self::api( '/payments/transactions?' . $query, 'v3' );
 			$list = $page->data ?? $page->transactions ?? null;

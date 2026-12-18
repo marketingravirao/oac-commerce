@@ -209,7 +209,7 @@ trait Enrolment {
 		$location = Config::ids()['location_id'];
 		try {
 			$response = self::student_get( '/payments/orders', array(
-				'altId' => $location, 'altType' => 'location', 'contactId' => $contact['id'],
+				'altId' => $location, 'altType' => 'location', 'paymentMode' => 'live', 'contactId' => $contact['id'],
 				'limit' => 10, 'offset' => 10 * ( $page - 1 ),
 			) );
 			if ( ! is_array( $response->data ?? null ) || ! is_int( $response->totalCount ?? null )

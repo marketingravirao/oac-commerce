@@ -259,6 +259,12 @@ check_status( count( array_filter( Fixture::$urls, static function ( $url ) {
 } ) ) > 0 && count( array_filter( Fixture::$urls, static function ( $url ) {
 	return false !== strpos( $url, '/payments/transactions?' ) && false !== strpos( $url, 'offset=10' );
 } ) ) > 0, 'both authoritative API lists paginate' );
+$list_urls = array_filter( Fixture::$urls, static function ( $url ) {
+	return false !== strpos( $url, '/payments/orders?' ) || false !== strpos( $url, '/payments/transactions?' );
+} );
+check_status( $list_urls && count( $list_urls ) === count( array_filter( $list_urls, static function ( $url ) {
+	return false !== strpos( $url, 'paymentMode=live' );
+} ) ), 'order and transaction lists ask GHL for live payments only' );
 
 Fixture::reset();
 Fixture::$transactions = array( 'not-an-object' );

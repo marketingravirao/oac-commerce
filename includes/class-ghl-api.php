@@ -143,7 +143,7 @@ final class GHL_API {
 			$orders_complete = false;
 			for ( $offset = 0; $offset < 1000; $offset += 10 ) {
 				$page = self::checkout_read( '/payments/orders', array(
-					'altId' => $location, 'altType' => 'location', 'contactId' => $contact['id'],
+					'altId' => $location, 'altType' => 'location', 'paymentMode' => 'live', 'contactId' => $contact['id'],
 					'limit' => 10, 'offset' => $offset,
 				), 'v3' );
 				$list = $page->data ?? null;
@@ -243,7 +243,7 @@ final class GHL_API {
 			$transactions_complete = false;
 			for ( $offset = 0; $offset < 1000; $offset += 10 ) {
 				$query = http_build_query( array(
-					'altId' => $location, 'altType' => 'location', 'entityId' => $order_id,
+					'altId' => $location, 'altType' => 'location', 'paymentMode' => 'live', 'entityId' => $order_id,
 					'limit' => 10, 'offset' => $offset,
 				), '', '&', PHP_QUERY_RFC3986 );
 				$page = self::checkout_read( '/payments/transactions?' . $query, array(), 'v3' );
