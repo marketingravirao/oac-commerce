@@ -34,8 +34,8 @@ final class Account {
 	}
 
 	private static function origin(): bool {
-		return Config::staging()
-			&& 'https://' . Config::HOST === ( $_SERVER['HTTP_ORIGIN'] ?? '' )
+		return Config::active()
+			&& Config::origin() === ( $_SERVER['HTTP_ORIGIN'] ?? '' )
 			&& '1' === ( $_SERVER['HTTP_X_OAC_AUTH'] ?? '' );
 	}
 
@@ -186,7 +186,7 @@ final class Account {
 	}
 
 	public static function course_states( array $keys, bool $refresh = false ): array {
-		if ( ! $keys || ! is_user_logged_in() || ! Config::staging() ) {
+		if ( ! $keys || ! is_user_logged_in() || ! Config::active() ) {
 			return array();
 		}
 		$user = wp_get_current_user();

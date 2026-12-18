@@ -10,10 +10,12 @@ require __DIR__ . '/../includes/class-checkout.php';
 
 class Rest { public const NS = 'oac-commerce/v1'; }
 class Config {
-	public const HOST = 'staging.onlineastrologyclasses.com';
+	public const HOST = 'onlineastrologyclasses.com';
 	public static $staging = true;
 	public static $checkout_url = 'https://app.onlineastrologyclasses.com/preview/test';
-	public static function staging() { return self::$staging; }
+	public static function active() { return self::$staging; }
+	public static function host() { return self::HOST; }
+	public static function origin() { return 'https://' . self::HOST; }
 	public static function checkout_url() { return self::$checkout_url; }
 	public static function checkout_origin() { return 'https://' . parse_url( self::$checkout_url, PHP_URL_HOST ); }
 	public static function ids() { return array( 'location_id' => 'loc', 'store_id' => 'store' ); }
@@ -67,7 +69,7 @@ class Request {
 	public function get_json_params() { return $this->body; }
 }
 function wp_parse_url( $url ) { return parse_url( $url ); }
-function home_url( $path = '/' ) { return 'https://staging.onlineastrologyclasses.com' . $path; }
+function home_url( $path = '/' ) { return 'https://onlineastrologyclasses.com' . $path; }
 function is_email( $email ) { return is_string( $email ) && false !== filter_var( $email, FILTER_VALIDATE_EMAIL ); }
 function is_user_logged_in() { return 17 === ( $GLOBALS['user_id'] ?? 0 ); }
 function get_current_user_id() { return $GLOBALS['user_id'] ?? 0; }
@@ -131,7 +133,7 @@ Checkout::ensure_pages();
 check( $before_pages === count( $pages ), 'page provisioning is staging-only' );
 Config::$staging = $staging;
 $issued = Checkout::issue( $cart_id, array( 'master' => 1549900 ), 1549900, 'mj2@myriadsolutionz.com', 17 );
-check( is_array( $issued ) && 0 === strpos( $issued['redirect'], 'https://staging.onlineastrologyclasses.com/checkout/?oac_context=oac_checkout_context_' )
+check( is_array( $issued ) && 0 === strpos( $issued['redirect'], 'https://onlineastrologyclasses.com/checkout/?oac_context=oac_checkout_context_' )
 	&& false !== strpos( $issued['redirect'], '#oac_checkout=' ), 'authorized checkout redirect carries a resumable context and single-use token' );
 $user_id = 0;
 check( 'verify' === Checkout::issue( $cart_id, array( 'master' => 1549900 ), 1549900, 'student@example.org', 17 ),

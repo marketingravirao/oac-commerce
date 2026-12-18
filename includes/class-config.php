@@ -4,8 +4,9 @@ namespace OAC\Commerce;
 defined( 'ABSPATH' ) || exit;
 
 final class Config {
-	public const HOST = 'staging.onlineastrologyclasses.com';
 	public const OPTION = 'oac_commerce_ids';
+	// WordPress environment types allowed to run commerce.
+	private const ENVIRONMENTS = array( 'production', 'staging' );
 	private const EMPTY_IDS = array(
 		'location_id' => '',
 		'store_id'    => '',
@@ -17,11 +18,11 @@ final class Config {
 	);
 
 	public static function webhook_diagnostics(): bool {
-		return self::staging() && defined( 'OAC_COMMERCE_WEBHOOK_DIAGNOSTICS' ) && true === OAC_COMMERCE_WEBHOOK_DIAGNOSTICS;
+		return self::active() && defined( 'OAC_COMMERCE_WEBHOOK_DIAGNOSTICS' ) && true === OAC_COMMERCE_WEBHOOK_DIAGNOSTICS;
 	}
 
 	public static function webhook_receiver_enabled(): bool {
-		return self::staging() && ( self::webhook_diagnostics() || self::enrolment_processing() );
+		return self::active() && ( self::webhook_diagnostics() || self::enrolment_processing() );
 	}
 
 	public static function enrolment_processing(): bool {
@@ -30,27 +31,24 @@ final class Config {
 
 	public static function enrolment_execution_context(): bool {
 		if ( 'cli' === PHP_SAPI ) {
-			return defined( 'WP_CLI' ) && true === WP_CLI && self::cli_staging_configuration_valid();
+			return defined( 'WP_CLI' ) && true === WP_CLI && self::cli_configuration_valid();
 		}
-		return self::staging();
+		return self::active();
 	}
 
 	public static function cli_enrolment_eligible(): bool {
-		return self::cli_staging_configuration_valid() && self::enrolment_flags_enabled();
+		return self::cli_configuration_valid() && self::enrolment_flags_enabled();
 	}
 
 	public static function enrolment_block_reason(): ?string {
-		if ( 'staging' !== wp_get_environment_type() ) {
-			return 'environment_not_staging';
+		if ( ! self::environment_allowed() ) {
+			return 'environment_not_allowed';
 		}
-		if ( ! self::valid_staging_urls() ) {
-			return 'staging_url_invalid';
+		if ( '' === self::host() ) {
+			return 'site_url_invalid';
 		}
 		if ( ! defined( 'OAC_COMMERCE_ENROLMENT_ENABLED' ) || true !== OAC_COMMERCE_ENROLMENT_ENABLED ) {
 			return 'enrolment_disabled';
-		}
-		if ( ! defined( 'OAC_COMMERCE_TEST_ENROLMENT_ENABLED' ) || true !== OAC_COMMERCE_TEST_ENROLMENT_ENABLED ) {
-			return 'test_enrolment_disabled';
 		}
 		if ( ! defined( 'OAC_COMMERCE_ENROLMENT_START_AT' ) || ! is_string( OAC_COMMERCE_ENROLMENT_START_AT ) ) {
 			return 'start_boundary_missing';
@@ -65,9 +63,8 @@ final class Config {
 			if ( ! is_ssl() ) {
 				return 'https_required';
 			}
-			$host = strtolower( $_SERVER['HTTP_HOST'] ?? '' );
-			if ( ! in_array( $host, array( self::HOST, self::HOST . ':443' ), true ) ) {
-				return 'staging_host_required';
+			if ( ! self::request_host_matches() ) {
+				return 'site_host_required';
 			}
 		}
 		return null;
@@ -75,26 +72,53 @@ final class Config {
 
 	private static function enrolment_flags_enabled(): bool {
 		return defined( 'OAC_COMMERCE_ENROLMENT_ENABLED' ) && true === OAC_COMMERCE_ENROLMENT_ENABLED
-			&& defined( 'OAC_COMMERCE_TEST_ENROLMENT_ENABLED' ) && true === OAC_COMMERCE_TEST_ENROLMENT_ENABLED
 			&& defined( 'OAC_COMMERCE_ENROLMENT_START_AT' ) && is_string( OAC_COMMERCE_ENROLMENT_START_AT )
 			&& self::valid_processing_start( OAC_COMMERCE_ENROLMENT_START_AT );
 	}
 
-	private static function cli_staging_configuration_valid(): bool {
-		return 'staging' === wp_get_environment_type() && self::valid_staging_urls();
+	private static function environment_allowed(): bool {
+		return in_array( wp_get_environment_type(), self::ENVIRONMENTS, true );
 	}
 
-	private static function valid_staging_urls(): bool {
+	private static function cli_configuration_valid(): bool {
+		return self::environment_allowed() && '' !== self::host();
+	}
+
+	/**
+	 * The site's own host, read from the WordPress Address and Site Address.
+	 * Both must use HTTPS on the same host and the default port. If the optional
+	 * OAC_COMMERCE_HOST constant is defined, the host must also equal it.
+	 * Returns an empty string when the configuration is not acceptable.
+	 */
+	public static function host(): string {
+		$host = '';
 		foreach ( array( 'home', 'siteurl' ) as $key ) {
 			$url = wp_parse_url( (string) get_option( $key ) );
-			if ( ! is_array( $url ) || 'https' !== ( $url['scheme'] ?? '' )
-				|| self::HOST !== strtolower( $url['host'] ?? '' )
+			$current = is_array( $url ) ? strtolower( (string) ( $url['host'] ?? '' ) ) : '';
+			if ( ! is_array( $url ) || 'https' !== ( $url['scheme'] ?? '' ) || '' === $current
 				|| 443 !== ( $url['port'] ?? 443 )
-				|| isset( $url['user'] ) || isset( $url['pass'] ) ) {
-				return false;
+				|| isset( $url['user'] ) || isset( $url['pass'] )
+				|| ( '' !== $host && $host !== $current ) ) {
+				return '';
 			}
+			$host = $current;
 		}
-		return true;
+		if ( defined( 'OAC_COMMERCE_HOST' )
+			&& ( ! is_string( OAC_COMMERCE_HOST ) || strtolower( OAC_COMMERCE_HOST ) !== $host ) ) {
+			return '';
+		}
+		return $host;
+	}
+
+	public static function origin(): string {
+		$host = self::host();
+		return '' === $host ? '' : 'https://' . $host;
+	}
+
+	private static function request_host_matches(): bool {
+		$host = self::host();
+		$request = strtolower( $_SERVER['HTTP_HOST'] ?? '' );
+		return '' !== $host && in_array( $request, array( $host, $host . ':443' ), true );
 	}
 
 	private static function valid_processing_start( string $value ): bool {
@@ -145,16 +169,17 @@ final class Config {
 			&& ! isset( $parts['fragment'] );
 	}
 
-	public static function staging(): bool {
-		if ( 'staging' !== wp_get_environment_type() || ! is_ssl() ) {
-			return false;
-		}
+	/**
+	 * Commerce runs only in an allowed WordPress environment, over HTTPS,
+	 * when the request host is the site's own configured host.
+	 */
+	public static function active(): bool {
+		return self::environment_allowed() && is_ssl() && self::request_host_matches();
+	}
 
-		$host = strtolower( $_SERVER['HTTP_HOST'] ?? '' );
-		if ( ! in_array( $host, array( self::HOST, self::HOST . ':443' ), true ) ) {
-			return false;
-		}
-		return self::valid_staging_urls();
+	/** @deprecated Kept for themes that still call it. Use active(). */
+	public static function staging(): bool {
+		return self::active();
 	}
 
 	private static function valid( array $ids ): bool {
@@ -180,7 +205,7 @@ final class Config {
 	}
 
 	public static function save( array $input ): string {
-		if ( ! current_user_can( 'manage_options' ) || ! self::staging() ) {
+		if ( ! current_user_can( 'manage_options' ) || ! self::active() ) {
 			return 'blocked';
 		}
 		$ids = array_intersect_key( $input, self::EMPTY_IDS );
@@ -208,7 +233,7 @@ final class Config {
 	}
 
 	public static function save_checkout_url( string $url ): string {
-		if ( ! current_user_can( 'manage_options' ) || ! self::staging() ) {
+		if ( ! current_user_can( 'manage_options' ) || ! self::active() ) {
 			return 'blocked';
 		}
 		$url = trim( $url );

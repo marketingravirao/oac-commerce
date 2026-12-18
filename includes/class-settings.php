@@ -6,7 +6,7 @@ defined( 'ABSPATH' ) || exit;
 final class Settings {
 	private const MESSAGES = array(
 		'conflict'     => 'Another administrator is making changes. Reload and retry.',
-		'blocked'      => 'OAC Commerce requires the authorized HTTPS staging site and staging environment.',
+		'blocked'      => 'OAC Commerce requires HTTPS on the WordPress address of this site in a production or staging environment.',
 		'invalid'      => 'Save a location ID first. IDs must contain 1 to 64 letters or digits. Store ID is optional.',
 		'saved'        => 'Identifiers saved.',
 		'save_failed'  => 'WordPress could not save the identifiers.',
@@ -56,7 +56,7 @@ final class Settings {
 			wp_die( 'Access denied.', '', array( 'response' => 403 ) );
 		}
 		echo '<div class="wrap"><h1>OAC Commerce</h1>';
-		if ( ! Config::staging() ) {
+		if ( ! Config::active() ) {
 			echo '<p>' . esc_html( self::MESSAGES['blocked'] ) . '</p></div>';
 			return;
 		}

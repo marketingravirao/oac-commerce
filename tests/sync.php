@@ -14,7 +14,7 @@ function check( $pass, $label ) {
 function sanitize_text_field( $value ) { return trim( strip_tags( $value ) ); }
 function is_ssl() { return true; }
 function is_admin() { return false; }
-function wp_get_environment_type() { return 'staging'; }
+function wp_get_environment_type() { return 'production'; }
 function wp_parse_url( $url ) { return parse_url( $url ); }
 function wp_doing_cron() { return $GLOBALS['cron']; }
 function current_user_can( $cap ) { return $GLOBALS['admin']; }
@@ -65,7 +65,7 @@ $wpdb = new class {
 	public function prepare( $s, $k ) { return $s; }
 	public function get_var( $s ) { return 1; }
 };
-$_SERVER = array( 'HTTP_HOST' => Config::HOST, 'HTTP_ORIGIN' => 'https://'.Config::HOST, 'HTTP_X_OAC_CART' => '1', 'REQUEST_METHOD' => 'POST' );
+$_SERVER = array( 'HTTP_HOST' => 'onlineastrologyclasses.com', 'HTTP_ORIGIN' => 'https://'.'onlineastrologyclasses.com', 'HTTP_X_OAC_CART' => '1', 'REQUEST_METHOD' => 'POST' );
 $db = array( 'home' => $_SERVER['HTTP_ORIGIN'], 'siteurl' => $_SERVER['HTTP_ORIGIN'],
 	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => 'Store' ) );
 $checks = $calls = $events = 0;

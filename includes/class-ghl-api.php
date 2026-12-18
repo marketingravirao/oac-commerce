@@ -123,7 +123,7 @@ final class GHL_API {
 	}
 
 	public static function checkout_payment_status( array $session, string $email ): array {
-		if ( ! Config::staging() || ! is_email( $email ) || ! self::valid_checkout_session_items( $session ) ) {
+		if ( ! Config::active() || ! is_email( $email ) || ! self::valid_checkout_session_items( $session ) ) {
 			return array( 'status' => 'review' );
 		}
 		$location = Config::ids()['location_id'];
@@ -207,7 +207,7 @@ final class GHL_API {
 			$line_total = self::checkout_order_items_match( $order, $session['items'] );
 			$order_total = Catalogue::minor( $order->amount ?? null );
 			if ( null === $line_total || null === $order_total || $line_total !== $session['total_minor']
-				|| $order_total !== $line_total || 'INR' !== strtoupper( (string) ( $order->currency ?? '' ) ) ) {
+				|| ! Catalogue::charge_matches( array_column( $session['items'], 'amount_minor' ), $order_total ) || 'INR' !== strtoupper( (string) ( $order->currency ?? '' ) ) ) {
 				return array( 'status' => 'review' );
 			}
 			$order_status = strtolower( (string) ( $order->status ?? '' ) );
@@ -293,7 +293,7 @@ final class GHL_API {
 				|| null === $refunded || 0 !== $refunded ) {
 				return array( 'status' => 'review' );
 			}
-			$mode = self::checkout_test_mode( $order, $transaction );
+			$mode = self::checkout_live_mode( $order, $transaction );
 			if ( ! $mode ) {
 				return array( 'status' => 'review' );
 			}
@@ -382,10 +382,10 @@ final class GHL_API {
 		return count( $seen ) === count( $expected_by_pair ) ? $total : null;
 	}
 
-	private static function checkout_test_mode( object $order, object $transaction ): bool {
+	private static function checkout_live_mode( object $order, object $transaction ): bool {
 		return property_exists( $order, 'liveMode' ) && is_bool( $order->liveMode )
 			&& property_exists( $transaction, 'liveMode' ) && is_bool( $transaction->liveMode )
-			&& false === $order->liveMode && false === $transaction->liveMode
+			&& true === $order->liveMode && true === $transaction->liveMode
 			&& ( ! property_exists( $order, 'markAsTest' ) || false === $order->markAsTest )
 			&& ( ! property_exists( $transaction, 'markAsTest' ) || false === $transaction->markAsTest )
 			&& is_string( $transaction->paymentProviderType ?? null )
@@ -394,7 +394,8 @@ final class GHL_API {
 			&& is_string( $transaction->customProvider->name ?? null )
 			&& 'razorpay' === strtolower( $transaction->customProvider->name )
 			&& is_string( $transaction->paymentProviderConnectedAccount ?? null )
-			&& 0 === strpos( $transaction->paymentProviderConnectedAccount, 'rzp_test_' );
+			&& '' !== $transaction->paymentProviderConnectedAccount
+			&& 0 !== stripos( $transaction->paymentProviderConnectedAccount, 'rzp_test_' );
 	}
 
 	private static function is_contact_not_found_response( string $path, int $status, $body ): bool {
@@ -412,7 +413,7 @@ final class GHL_API {
 
 	private static function get( string $path, string $version, bool $student_read = false, bool $store_read = false, bool $processing_read = false ) {
 		$store_read = $store_read || ( 'v3' === $version && Catalogue::syncing() && 0 === strpos( $path, '/products/' ) );
-		$environment_allowed = $processing_read ? Config::enrolment_processing() : Config::staging();
+		$environment_allowed = $processing_read ? Config::enrolment_processing() : Config::active();
 		if ( ! $environment_allowed || ( ! $student_read && ! $store_read && ! $processing_read && ! current_user_can( 'manage_options' ) ) ) {
 			return 'blocked';
 		}
@@ -420,7 +421,7 @@ final class GHL_API {
 	}
 
 	private static function request( string $path, string $version, string $method, array $body = array(), bool $processing = false ) {
-		$environment_allowed = $processing ? Config::enrolment_processing() : Config::staging();
+		$environment_allowed = $processing ? Config::enrolment_processing() : Config::active();
 		if ( ! $environment_allowed ) {
 			return 'blocked';
 		}

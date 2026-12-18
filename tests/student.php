@@ -16,7 +16,7 @@ class Database {
 }
 class Config {
 	public static function ids() { return array( 'location_id' => 'loc' ); }
-	public static function staging() { return true; }
+	public static function active() { return true; }
 }
 class Mappings {
 	public static function all() {

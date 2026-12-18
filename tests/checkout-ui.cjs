@@ -3,7 +3,8 @@ const puppeteer = require('puppeteer-core');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { execFileSync } = require('node:child_process');
-const site = 'https://staging.onlineastrologyclasses.com';
+const site = 'https://onlineastrologyclasses.com';
+const bridgePath = '/wp-content/plugins/oac-commerce/assets/ghl-checkout-bridge.js';
 const store = 'https://store.onlineastrologyclasses.com';
 const token = 'a'.repeat(64);
 const out = 'node_modules/.cache/';
@@ -13,7 +14,7 @@ const ghl = `<!doctype html><meta charset="utf-8"><meta name="viewport" content=
 <div id="section-pRuAypC9AkN"><div class="inner"><div class="c-store-checkout"><div class="hl-store-checkout-container">
 <div><h2 class="checkout-heading">Contact information</h2><div class="checkout-form">${['Full name', 'Email', 'Phone', 'Address', 'City', 'Postal code'].map(field).join('')}</div><div class="payment-container"><h2 class="checkout-heading">Payment</h2><button class="payment-btn">Pay ₹15,499.00</button></div></div>
 <div><div class="cart-summary-heading-container"><span class="hl-cart-heading">Order summary</span></div><div class="cart-total" style="display:flex;justify-content:space-between"><span>Total</span><span class="total-amount">₹15,499.00</span></div></div>
-</div></div></div></div><script src="/bridge.js"></script>`;
+</div></div></div></div><script src="${site}${bridgePath}"></script>`;
 
 (async () => {
 	fs.mkdirSync(out, { recursive: true });
@@ -33,7 +34,7 @@ const ghl = `<!doctype html><meta charset="utf-8"><meta name="viewport" content=
 		await page.setRequestInterception(true);
 		page.on('request', (request) => {
 			const url = new URL(request.url());
-			const file = { '/theme.css': '../oac-theme/assets/css/theme.css', '/checkout.css': 'assets/checkout.css', '/checkout.js': 'assets/checkout.js', '/ghl.css': 'docs/ghl-checkout-design.css', '/bridge.js': 'assets/ghl-checkout-bridge.js' }[url.pathname];
+			const file = { '/theme.css': '../oac-theme/assets/css/theme.css', '/checkout.css': 'assets/checkout.css', '/checkout.js': 'assets/checkout.js', '/ghl.css': 'docs/ghl-checkout-design.css', [bridgePath]: 'assets/ghl-checkout-bridge.js' }[url.pathname];
 			const cors = { 'Access-Control-Allow-Origin': store, 'Access-Control-Allow-Headers': 'content-type' };
 			const json = (body, status = 200) => request.respond({ status, headers: cors, contentType: 'application/json', body: JSON.stringify(body) });
 			if (url.hostname.startsWith('fonts.')) return request.continue();

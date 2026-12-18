@@ -246,11 +246,11 @@ final class Payment_Webhook {
 	}
 
 	public static function clear(): bool {
-		return Config::staging() && current_user_can( 'manage_options' ) && self::store( null );
+		return Config::active() && current_user_can( 'manage_options' ) && self::store( null );
 	}
 
 	public static function diagnostics(): array {
-		if ( ! Config::staging() || ! current_user_can( 'manage_options' ) ) {
+		if ( ! Config::active() || ! current_user_can( 'manage_options' ) ) {
 			return array();
 		}
 		$events = self::events();
@@ -264,7 +264,7 @@ final class Payment_Webhook {
 			'enabled' => Config::webhook_diagnostics(),
 			'processing_enabled' => Config::enrolment_processing(),
 			'enrolment_writes_enabled' => Config::enrolment_processing(),
-			'enrolment_gate' => Config::enrolment_processing() ? 'Staging test processing enabled' : 'Disabled: configure staging test processing and start boundary',
+			'enrolment_gate' => Config::enrolment_processing() ? 'Live enrolment processing enabled' : 'Disabled: set OAC_COMMERCE_ENROLMENT_ENABLED and OAC_COMMERCE_ENROLMENT_START_AT',
 			'jobs' => Enrolment_Processor::diagnostics(),
 			'processing_health' => Enrolment_Processor::processing_health(),
 			'reconciliation' => Enrolment_Processor::reconciliation_diagnostics(),

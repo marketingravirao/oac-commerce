@@ -419,8 +419,13 @@ final class Enrolment_Processor {
 		if ( $order->liveMode !== $transaction->liveMode ) {
 			throw new \RuntimeException( 'payment_mode_conflict' );
 		}
-		if ( true === $order->liveMode ) {
-			throw new \RuntimeException( 'payment_live_mode' );
+		// Live site: only real payments grant access. Test-mode orders never do.
+		if ( true !== $order->liveMode ) {
+			throw new \RuntimeException( 'payment_test_mode' );
+		}
+		if ( ( property_exists( $order, 'markAsTest' ) && false !== $order->markAsTest )
+			|| ( property_exists( $transaction, 'markAsTest' ) && false !== $transaction->markAsTest ) ) {
+			throw new \RuntimeException( 'payment_marked_test' );
 		}
 		if ( ! property_exists( $transaction, 'paymentProviderType' ) || ! is_string( $transaction->paymentProviderType ) ) {
 			throw new \RuntimeException( 'transaction_provider_type_missing' );
@@ -441,8 +446,8 @@ final class Enrolment_Processor {
 			|| '' === $transaction->paymentProviderConnectedAccount ) {
 			throw new \RuntimeException( 'transaction_provider_account_missing' );
 		}
-		if ( 0 !== strpos( $transaction->paymentProviderConnectedAccount, 'rzp_test_' ) ) {
-			throw new \RuntimeException( 'transaction_provider_account_not_test' );
+		if ( 0 === stripos( $transaction->paymentProviderConnectedAccount, 'rzp_test_' ) ) {
+			throw new \RuntimeException( 'transaction_provider_account_test' );
 		}
 	}
 
@@ -624,7 +629,8 @@ final class Enrolment_Processor {
 			self::contact( $job );
 			$resolved = self::record_items( $order, $job );
 			$order_minor = self::minor( $order->amount ?? null );
-			if ( null === $order_minor || $order_minor !== $resolved['total_minor']
+			if ( null === $order_minor
+				|| ! Catalogue::charge_matches( array_column( $resolved['items'], 'amount_minor' ), $order_minor )
 				|| ( null !== $job['webhook_amount_minor'] && $job['webhook_amount_minor'] !== $order_minor ) ) {
 				throw new \RuntimeException( 'payment_allocation' );
 			}
@@ -667,10 +673,10 @@ final class Enrolment_Processor {
 				'order_response', 'order_id_mismatch', 'order_contact_mismatch', 'order_location_conflict',
 				'order_alt_id_mismatch', 'order_alt_type_mismatch', 'order_status', 'order_payment_status',
 				'order_currency', 'order_date', 'order_before_start', 'transaction_authority', 'transaction_missing', 'payment_amount',
-				'order_live_mode_missing', 'transaction_live_mode_missing', 'payment_mode_conflict', 'payment_live_mode',
+				'order_live_mode_missing', 'transaction_live_mode_missing', 'payment_mode_conflict', 'payment_test_mode', 'payment_marked_test',
 				'transaction_provider_type_missing', 'transaction_provider_type', 'transaction_custom_provider_missing',
 				'transaction_provider_name_missing', 'transaction_provider_name', 'transaction_provider_account_missing',
-				'transaction_provider_account_not_test', 'contact_identity', 'order_items', 'order_line', 'unknown_mapping',
+				'transaction_provider_account_test', 'contact_identity', 'order_items', 'order_line', 'unknown_mapping',
 				'ambiguous_mapping', 'payment_allocation', 'order_changed', 'webhook_contract',
 				'webhook_metadata', 'identity_conflict', 'duplicate_purchase', 'already_enrolled',
 				'record_conflict', 'amount_overflow', 'ambiguous_transaction',
@@ -1251,7 +1257,7 @@ final class Enrolment_Processor {
 	}
 
 	public static function diagnostics(): array {
-		if ( ! Config::staging() || ! current_user_can( 'manage_options' ) ) {
+		if ( ! Config::active() || ! current_user_can( 'manage_options' ) ) {
 			return array();
 		}
 		$jobs = array();
@@ -1314,7 +1320,7 @@ final class Enrolment_Processor {
 	}
 
 	public static function processing_health(): array {
-		if ( ! Config::staging() || ! current_user_can( 'manage_options' ) ) {
+		if ( ! Config::active() || ! current_user_can( 'manage_options' ) ) {
 			return array();
 		}
 		$health = get_option( self::HEALTH, array() );
@@ -1490,7 +1496,7 @@ final class Enrolment_Processor {
 	}
 
 	public static function reconciliation_diagnostics(): array {
-		if ( ! Config::staging() || ! current_user_can( 'manage_options' ) ) {
+		if ( ! Config::active() || ! current_user_can( 'manage_options' ) ) {
 			return array();
 		}
 		$option = 'oac_enrolment_reconcile_' . hash( 'sha256', serialize( Config::ids() ) );

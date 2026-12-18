@@ -1,7 +1,17 @@
 (function () {
 	'use strict';
-	var endpoint = 'https://staging.onlineastrologyclasses.com/wp-json/oac-commerce/v1/checkout/redeem';
-	var parentOrigin = new URL(endpoint).origin;
+	// The WordPress site that serves this file is the site that issued the checkout.
+	// GHL loads it as <script src="https://SITE/wp-content/plugins/oac-commerce/assets/ghl-checkout-bridge.js">.
+	var script = document.currentScript || document.querySelector('script[src*="/oac-commerce/assets/ghl-checkout-bridge.js"]');
+	var siteOrigin;
+	try {
+		siteOrigin = new URL(script && script.src).origin;
+	} catch (error) {
+		return;
+	}
+	if (!/^https:\/\//.test(siteOrigin)) return;
+	var endpoint = siteOrigin + '/wp-json/oac-commerce/v1/checkout/redeem';
+	var parentOrigin = siteOrigin;
 	var handoffReady = false;
 	var match = /^#oac_checkout=([a-f0-9]{64})$/.exec(window.location.hash);
 	function sendParent(message) {
@@ -83,7 +93,7 @@
 		sendParent({ type: 'oac-checkout-error' });
 		box.textContent = error.message || 'Checkout could not be validated.';
 		var back = document.createElement('a');
-		back.href = 'https://staging.onlineastrologyclasses.com/shopping-cart/';
+		back.href = siteOrigin + '/cart/';
 		back.target = '_top';
 		back.textContent = ' Return to your cart';
 		box.appendChild(back);

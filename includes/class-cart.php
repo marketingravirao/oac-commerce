@@ -15,7 +15,7 @@ final class Cart {
 	}
 
 	public static function render(): string {
-		if ( ! Config::staging() ) {
+		if ( ! Config::active() ) {
 			return '';
 		}
 		$url = plugin_dir_url( PLUGIN_FILE ) . 'assets/cart.';
@@ -39,7 +39,7 @@ final class Cart {
 	}
 
 	public static function clear_paid( string $cart_id, array $purchased ): bool {
-		if ( ! Config::staging() || ! is_user_logged_in() || ! Account::customer( wp_get_current_user() )
+		if ( ! Config::active() || ! is_user_logged_in() || ! Account::customer( wp_get_current_user() )
 			|| ! preg_match( '/^oac_cart_[a-f0-9]{64}$/D', $cart_id ) || ! $purchased ) {
 			return false;
 		}
@@ -105,8 +105,8 @@ final class Cart {
 
 	public static function handle( array $input ): array {
 		$deny = array( 'status' => 403, 'error' => 'Reload the page to start a new cart session.' );
-		if ( ! Config::staging() || 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' )
-			|| 'https://' . Config::HOST !== ( $_SERVER['HTTP_ORIGIN'] ?? '' )
+		if ( ! Config::active() || 'POST' !== ( $_SERVER['REQUEST_METHOD'] ?? '' )
+			|| Config::origin() !== ( $_SERVER['HTTP_ORIGIN'] ?? '' )
 			|| '1' !== ( $_SERVER['HTTP_X_OAC_CART'] ?? '' ) ) {
 			return $deny;
 		}

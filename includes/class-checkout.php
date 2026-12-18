@@ -20,7 +20,7 @@ final class Checkout {
 	}
 
 	public static function private_pages(): void {
-		if ( ! Config::staging() || ! is_page( array( 'checkout', 'order-confirmation' ) ) ) {
+		if ( ! Config::active() || ! is_page( array( 'checkout', 'order-confirmation' ) ) ) {
 			return;
 		}
 		if ( ! defined( 'DONOTCACHEPAGE' ) ) {
@@ -32,14 +32,14 @@ final class Checkout {
 
 	/** Load styles in the head so the page does not flash unstyled before the shortcode runs. */
 	public static function page_assets(): void {
-		if ( Config::staging() && is_page( array( 'checkout', 'order-confirmation' ) ) ) {
+		if ( Config::active() && is_page( array( 'checkout', 'order-confirmation' ) ) ) {
 			self::enqueue_assets();
 		}
 	}
 
 	public static function ensure_pages(): void {
 		self::$page_issues = array();
-		if ( ! Config::staging() || ! current_user_can( 'manage_options' ) ) {
+		if ( ! Config::active() || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
 		foreach ( array(
@@ -72,7 +72,7 @@ final class Checkout {
 			return;
 		}
 		echo '<div class="notice notice-warning"><p>';
-		echo esc_html( 'OAC Commerce could not provision or connect the following staging page(s): ' . implode( ', ', self::$page_issues ) . '. Add the matching [oac_checkout] or [oac_order_confirmation] shortcode without replacing existing page content.' );
+		echo esc_html( 'OAC Commerce could not provision or connect the following page(s): ' . implode( ', ', self::$page_issues ) . '. Add the matching [oac_checkout] or [oac_order_confirmation] shortcode without replacing existing page content.' );
 		echo '</p></div>';
 	}
 
@@ -95,7 +95,7 @@ final class Checkout {
 	}
 
 	public static function permission( $request ): bool {
-		if ( ! Config::staging() || ! in_array( $request->get_method(), array( 'POST', 'OPTIONS' ), true ) ) {
+		if ( ! Config::active() || ! in_array( $request->get_method(), array( 'POST', 'OPTIONS' ), true ) ) {
 			return false;
 		}
 		$allowed = Config::checkout_origin();
@@ -113,7 +113,7 @@ final class Checkout {
 	}
 
 	public static function status_permission( $request ) {
-		if ( ! Config::staging() || 'GET' !== $request->get_method() || ! is_user_logged_in()
+		if ( ! Config::active() || 'GET' !== $request->get_method() || ! is_user_logged_in()
 			|| ! Account::customer( wp_get_current_user() )
 			|| ! wp_verify_nonce( $request->get_header( 'X-WP-Nonce' ), 'wp_rest' ) ) {
 			return new \WP_Error( 'oac_checkout_status_blocked', 'Sign in to view this order status.', array( 'status' => 403 ) );
@@ -122,7 +122,7 @@ final class Checkout {
 	}
 
 	public static function render_checkout(): string {
-		if ( ! Config::staging() ) {
+		if ( ! Config::active() ) {
 			return '';
 		}
 		self::enqueue_assets();
@@ -149,7 +149,7 @@ final class Checkout {
 	}
 
 	public static function render_confirmation(): string {
-		if ( ! Config::staging() ) {
+		if ( ! Config::active() ) {
 			return '';
 		}
 		self::enqueue_assets();
@@ -187,7 +187,7 @@ final class Checkout {
 	}
 
 	public static function issue( string $cart, array $items, ?int $total, string $email = '', int $user_id = 0 ) {
-		if ( ! Config::staging() ) {
+		if ( ! Config::active() ) {
 			return 'configuration';
 		}
 		if ( null === $total || empty( $items ) ) {
@@ -233,7 +233,7 @@ final class Checkout {
 		$local_checkout = home_url( '/checkout/' );
 		$parts = wp_parse_url( $local_checkout );
 		if ( '' === $checkout || ! is_array( $parts ) || 'https' !== ( $parts['scheme'] ?? '' )
-			|| Config::HOST !== strtolower( $parts['host'] ?? '' ) || 443 !== ( $parts['port'] ?? 443 )
+			|| Config::host() !== strtolower( $parts['host'] ?? '' ) || 443 !== ( $parts['port'] ?? 443 )
 			|| '/checkout/' !== ( $parts['path'] ?? '' ) || isset( $parts['user'] ) || isset( $parts['pass'] )
 			|| isset( $parts['query'] ) || isset( $parts['fragment'] ) ) {
 			return 'configuration';
@@ -296,7 +296,7 @@ final class Checkout {
 	}
 
 	public static function resume_permission( $request ) {
-		if ( ! Config::staging() || 'POST' !== $request->get_method() || ! is_user_logged_in()
+		if ( ! Config::active() || 'POST' !== $request->get_method() || ! is_user_logged_in()
 			|| ! Account::customer( wp_get_current_user() )
 			|| ! wp_verify_nonce( $request->get_header( 'X-WP-Nonce' ), 'wp_rest' ) ) {
 			return new \WP_Error( 'oac_checkout_resume_blocked', 'Sign in to continue checkout.', array( 'status' => 403 ) );

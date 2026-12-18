@@ -161,14 +161,14 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 				<Facts items={{
 					'Webhook secret': <Badge good={hook.configured}>{hook.configured ? 'Configured' : 'Missing or invalid'}</Badge>,
 					'Diagnostic mode': hook.enabled ? 'On' : 'Off',
-					'Enrolment processing': hook.enrolment_writes_enabled ? 'Enabled — staging test mode' : 'Disabled — staging feature gate is not satisfied',
+					'Enrolment processing': hook.enrolment_writes_enabled ? 'Enabled — live payments' : 'Disabled — enrolment settings are not complete',
 					'Last received': date(hook.last?.at),
 					Authentication: hook.last?.authentication || 'No request',
 					Validation: [hook.last?.validation, hook.last?.location && 'Location ' + hook.last.location.toLowerCase()].filter(Boolean).join(' · ') || 'No request',
 				}} />
 				<small>
 					Latest 10 accepted deliveries · 24-hour retention ·
-					{hook.processing_enabled ? ' staging test enrolment processing enabled' : ' diagnostics only; no GHL writes'}
+					{hook.processing_enabled ? ' live enrolment processing enabled' : ' diagnostics only; no GHL writes'}
 				</small>
 			</Card>
 			<div className="payment-diagnostics">

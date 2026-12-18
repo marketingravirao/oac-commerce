@@ -15,6 +15,28 @@ final class Catalogue {
 			'total_minor' => $amount <= PHP_INT_MAX - $tax ? $amount + $tax : null );
 	}
 
+	/**
+	 * Whether a charged order amount fits the course base prices. GHL owns the
+	 * billing-location tax decision, so the charge may be the base subtotal
+	 * (no tax) or the subtotal plus GST of at most the India rate, with one
+	 * paisa of rounding allowance per course. Anything else needs review.
+	 */
+	public static function charge_matches( array $amounts, int $charged ): bool {
+		$subtotal = 0;
+		$max_tax = 0;
+		foreach ( $amounts as $amount ) {
+			if ( ! is_int( $amount ) || $amount < 1 || $amount > PHP_INT_MAX / 4 ) {
+				return false;
+			}
+			$subtotal += $amount;
+			$max_tax += self::india_estimate( $amount )['tax_minor'] + 1;
+			if ( $subtotal > PHP_INT_MAX / 4 ) {
+				return false;
+			}
+		}
+		return $amounts && $charged >= $subtotal && $charged <= $subtotal + $max_tax;
+	}
+
 	public static function tax_label( array $course = array() ): string {
 		return '+ ' . self::INDIA_GST_PERCENT . '% GST for students based in India';
 	}
@@ -40,7 +62,7 @@ final class Catalogue {
 		add_action( self::EVENT, array( self::class, 'daily' ) );
 		add_filter( 'acf/format_value/name=course_price', array( self::class, 'course_price' ), 20, 2 );
 		register_deactivation_hook( PLUGIN_FILE, array( self::class, 'unschedule' ) );
-		if ( Config::staging() && ! wp_next_scheduled( self::EVENT ) ) {
+		if ( Config::active() && ! wp_next_scheduled( self::EVENT ) ) {
 			wp_schedule_event( time() + 60, 'daily', self::EVENT );
 		}
 	}
@@ -50,7 +72,7 @@ final class Catalogue {
 	}
 
 	public static function daily(): void {
-		if ( ! wp_doing_cron() || ! Config::staging() ) {
+		if ( ! wp_doing_cron() || ! Config::active() ) {
 			return;
 		}
 		Operations::locked( Operations::revision(), static function () {
@@ -65,7 +87,7 @@ final class Catalogue {
 	}
 
 	public static function course_price( $value, $post ) {
-		if ( ! Config::staging() || ! is_numeric( $post ) ) {
+		if ( ! Config::active() || ! is_numeric( $post ) ) {
 			return $value;
 		}
 		foreach ( Mappings::all() as $key => $row ) {
@@ -130,7 +152,7 @@ final class Catalogue {
 
 	// Disabled rows can be inspected in admin diagnostics but never enter courses.
 	public static function read( bool $refresh = false ): array {
-		if ( ! current_user_can( 'manage_options' ) || ! Config::staging() ) {
+		if ( ! current_user_can( 'manage_options' ) || ! Config::active() ) {
 			return array( 'error' => 'blocked' );
 		}
 		return self::snapshot( $refresh );
@@ -143,7 +165,7 @@ final class Catalogue {
 	}
 
 	public static function storefront( ?string $only = null ): array {
-		if ( ! Config::staging() ) {
+		if ( ! Config::active() ) {
 			return array();
 		}
 		$data = self::snapshot( false, $only );

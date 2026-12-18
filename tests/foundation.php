@@ -107,8 +107,8 @@ function render_page() {
 
 $checks = $requests = 0;
 $admin = $ssl = true;
-$environment = 'staging';
-$host = 'staging.onlineastrologyclasses.com';
+$environment = 'production';
+$host = 'onlineastrologyclasses.com';
 $options = array( 'home' => 'https://' . $host, 'siteurl' => 'https://' . $host . '/wp' );
 $_SERVER['HTTP_HOST'] = $host;
 $_SERVER['REQUEST_METHOD'] = 'GET';
@@ -129,17 +129,30 @@ $_POST['oac_nonce'] = 'oac_commerce_save';
 $admin = false;
 verify( 'denied' === render_page() && 'blocked' === GHL_API::test_location(), 'capability' );
 $admin = true;
-$environment = 'production';
-verify( false === strpos( render_page(), '<form' ) && 'blocked' === GHL_API::test_location(), 'production blocked' );
+foreach ( array( 'local', 'development' ) as $blocked_environment ) {
+	$environment = $blocked_environment;
+	verify( false === strpos( render_page(), '<form' ) && 'blocked' === GHL_API::test_location(), $blocked_environment . ' environment blocked' );
+}
 $environment = 'staging';
+$staging_host = 'staging.onlineastrologyclasses.com';
+$options['home'] = 'https://' . $staging_host;
+$options['siteurl'] = 'https://' . $staging_host . '/wp';
+$_SERVER['HTTP_HOST'] = $staging_host;
+verify( Config::active() && 'https://' . $staging_host === Config::origin(), 'staging site with its own host allowed' );
+$_SERVER['HTTP_HOST'] = $host;
+verify( ! Config::active(), 'request host must match the configured site' );
+$options['home'] = 'https://' . $host;
+$options['siteurl'] = 'https://' . $host . '/wp';
+$environment = 'production';
+verify( Config::active() && 'https://' . $host === Config::origin() && $host === Config::host(), 'live production site allowed' );
 $ssl = false;
-verify( ! Config::staging() && ! Config::enrolment_execution_context(), 'HTTP without SSL is blocked' );
+verify( ! Config::active() && ! Config::enrolment_execution_context(), 'HTTP without SSL is blocked' );
 $ssl = true;
 $_SERVER['HTTP_HOST'] = $host . '.example.org';
-verify( ! Config::staging() && ! Config::enrolment_execution_context(), 'host suffix blocked' );
+verify( ! Config::active() && ! Config::enrolment_execution_context(), 'host suffix blocked' );
 $_SERVER['HTTP_HOST'] = $host;
 $options['home'] = 'https://example.org';
-verify( ! Config::staging(), 'wrong configured home' );
+verify( ! Config::active() && '' === Config::origin(), 'home and site address on different hosts blocked' );
 $options['home'] = 'https://' . $host;
 verify( ! Config::enrolment_processing() && 'enrolment_disabled' === Config::enrolment_block_reason(),
 	'missing enrolment flags keep processing disabled with an explicit reason' );

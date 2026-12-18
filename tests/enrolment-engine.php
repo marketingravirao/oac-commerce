@@ -8,12 +8,19 @@ define( 'ABSPATH', __DIR__ );
 define( 'OAC_GHL_TOKEN', 'engine_fixture_token_only' );
 define( 'WP_CLI', true );
 define( 'OAC_COMMERCE_ENROLMENT_ENABLED', true );
-define( 'OAC_COMMERCE_TEST_ENROLMENT_ENABLED', true );
 define( 'OAC_COMMERCE_ENROLMENT_START_AT', '2026-12-17T00:00:00+00:00' );
 define( 'OAC_COMMERCE_INTERNAL_NOTIFICATION_WORKFLOW_ID', '33333333-4444-4555-8666-777777777777' );
 
 class Catalogue {
 	public static function syncing() { return false; }
+	// Same rule as the plugin; tests/taxes.php covers the real implementation.
+	public static function charge_matches( array $amounts, int $charged ): bool {
+		$max_tax = 0;
+		foreach ( $amounts as $amount ) {
+			$max_tax += intdiv( $amount, 100 ) * 18 + intdiv( ( $amount % 100 ) * 18 + 50, 100 ) + 1;
+		}
+		return $amounts && $charged >= array_sum( $amounts ) && $charged <= array_sum( $amounts ) + $max_tax;
+	}
 }
 class Database {
 	public $options = 'engine_fixture_options';
@@ -68,15 +75,15 @@ class Fixture {
 			'altId' => 'x31fkxV6KjWe48HYdq6S', 'altType' => 'location',
 			'contactId' => 'contact123', 'status' => 'completed', 'paymentStatus' => 'paid',
 			'currency' => 'INR', 'amount' => $amount / 100, 'items' => $order_items,
-			'createdAt' => '2026-12-17T06:00:00+00:00', 'liveMode' => false,
+			'createdAt' => '2026-12-17T06:00:00+00:00', 'liveMode' => true,
 		);
 		self::$transaction = (object) array(
 			'_id' => 'trans123', 'status' => 'succeeded', 'entityType' => 'order',
 			'entityId' => 'order123', 'currency' => 'INR', 'amount' => $amount / 100,
-			'amountRefunded' => 0, 'liveMode' => false,
+			'amountRefunded' => 0, 'liveMode' => true,
 			'paymentProviderType' => 'custom-provider',
 			'customProvider' => (object) array( 'name' => 'Razorpay' ),
-			'paymentProviderConnectedAccount' => 'rzp_test_fixture',
+			'paymentProviderConnectedAccount' => 'rzp_live_fixture',
 		);
 		self::$contact = (object) array(
 			'id' => 'contact123', 'locationId' => 'x31fkxV6KjWe48HYdq6S',
@@ -232,8 +239,8 @@ foreach ( array( 'config', 'enrolment', 'ghl-api', 'mappings', 'enrolment-proces
 
 $wpdb = new Database();
 $options = array(
-	'home' => 'https://staging.onlineastrologyclasses.com',
-	'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	'home' => 'https://onlineastrologyclasses.com',
+	'siteurl' => 'https://onlineastrologyclasses.com',
 	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 );
 $row_a = array(
@@ -248,9 +255,9 @@ $row_b = array(
 );
 $options[ Mappings::option() ] = array( 'course_a' => $row_a, 'course_b' => $row_b );
 $GLOBALS['checks'] = 0;
-$environment = 'staging';
+$environment = 'production';
 $ssl = true;
-$_SERVER = array( 'HTTP_HOST' => Config::HOST );
+$_SERVER = array( 'HTTP_HOST' => 'onlineastrologyclasses.com' );
 function check( bool $condition, string $label ): void {
 	if ( ! $condition ) throw new \RuntimeException( $label );
 	++$GLOBALS['checks'];
@@ -338,18 +345,18 @@ function payload( string $order = 'order123', string $transaction = 'trans123', 
 Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line001', 'amount_minor' => 1299900 ) ) );
 check( ! property_exists( Fixture::$order, 'locationId' ), 'authoritative order fixture omits top-level locationId' );
 check( ! property_exists( Fixture::$order, 'markAsTest' ) && ! property_exists( Fixture::$transaction, 'markAsTest' ),
-	'verified test mode does not require markAsTest' );
-check( Config::enrolment_processing(), 'explicit staging test gate opens' );
+	'live mode does not require markAsTest' );
+check( Config::enrolment_processing(), 'explicit enrolment gate opens' );
 $saved_server = $_SERVER;
 $ssl = false;
 $_SERVER = array();
-check( Config::enrolment_processing(), 'trusted staging WP-CLI does not require HTTP host or SSL state' );
+check( Config::enrolment_processing(), 'trusted WP-CLI does not require HTTP host or SSL state' );
+$environment = 'development';
+check( ! Config::enrolment_processing(), 'WP-CLI rejects a development environment' );
 $environment = 'production';
-check( ! Config::enrolment_processing(), 'WP-CLI rejects a non-staging environment' );
-$environment = 'staging';
 foreach ( array( 'home', 'siteurl' ) as $url_key ) {
 	$saved_url = $options[ $url_key ];
-	$options[ $url_key ] = 'https://staging.onlineastrologyclasses.com.evil.example';
+	$options[ $url_key ] = 'https://onlineastrologyclasses.com.evil.example';
 	check( ! Config::enrolment_processing(), 'WP-CLI rejects an unsafe ' . $url_key . ' URL' );
 	$options[ $url_key ] = $saved_url;
 }
@@ -438,12 +445,12 @@ update_option( process_key(), $quarantined_job, false );
 $GLOBALS['wpdb']->busy = true;
 check( ! Enrolment_Processor::reprocess( $quarantined_job['id'], 17 ), 'reprocess refuses a concurrent order lock' );
 $GLOBALS['wpdb']->busy = false;
+$environment = 'development';
+check( ! Enrolment_Processor::reprocess( $quarantined_job['id'], 17 ), 'development environment blocks manual reprocessing' );
 $environment = 'production';
-check( ! Enrolment_Processor::reprocess( $quarantined_job['id'], 17 ), 'production blocks manual reprocessing' );
-$environment = 'staging';
 
 $GLOBALS['options'] = array(
-	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	'home' => 'https://onlineastrologyclasses.com', 'siteurl' => 'https://onlineastrologyclasses.com',
 	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 	Mappings::option() => array( 'course_a' => $row_a ),
 );
@@ -473,7 +480,7 @@ Enrolment_Processor::process( $key );
 check( $writes === count( Fixture::$writes ), 'repeated completed processing skips contact updates and notifications' );
 
 $GLOBALS['options'] = array(
-	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	'home' => 'https://onlineastrologyclasses.com', 'siteurl' => 'https://onlineastrologyclasses.com',
 	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 	Mappings::option() => array( 'course_a' => $row_a ),
 );
@@ -490,7 +497,7 @@ check( 'completed' === job()['status'] && empty( $contact_writes ), 'satisfied c
 check( in_array( 'unrelated-tag', Fixture::$contact->tags, true ), 'pre-existing unrelated tags remain unchanged' );
 
 $GLOBALS['options'] = array(
-	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	'home' => 'https://onlineastrologyclasses.com', 'siteurl' => 'https://onlineastrologyclasses.com',
 	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 	Mappings::option() => array( 'course_a' => $row_a ),
 );
@@ -503,7 +510,7 @@ check( 'retry_wait' === job()['status'] && 'contact_type_http_422' === job()['er
 	'contact operation errors retain their operation and HTTP status' );
 
 $GLOBALS['options'] = array(
-	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	'home' => 'https://onlineastrologyclasses.com', 'siteurl' => 'https://onlineastrologyclasses.com',
 	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 	Mappings::option() => array( 'course_a' => $row_a ),
 );
@@ -551,7 +558,7 @@ foreach ( array(
 	array( 404, 'Not found', 'retry_wait', 'contact_read_http_404' ),
 ) as $contact_error_case ) {
 	$GLOBALS['options'] = array(
-		'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+		'home' => 'https://onlineastrologyclasses.com', 'siteurl' => 'https://onlineastrologyclasses.com',
 		Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 		Mappings::option() => array( 'course_a' => $row_a ),
 	);
@@ -567,7 +574,7 @@ foreach ( array(
 }
 
 $GLOBALS['options'] = array(
-	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	'home' => 'https://onlineastrologyclasses.com', 'siteurl' => 'https://onlineastrologyclasses.com',
 	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 	Mappings::option() => array( 'course_a' => $row_a, 'course_b' => $row_b ),
 );
@@ -587,7 +594,7 @@ check( 2 === count( array_filter( Fixture::$writes, static function ( $write ) {
 check( '2027-03-17' === Fixture::$records[1]->properties->access_expiration_date, 'per-course offer duration applied' );
 
 $GLOBALS['options'] = array(
-	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	'home' => 'https://onlineastrologyclasses.com', 'siteurl' => 'https://onlineastrologyclasses.com',
 	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 	Mappings::option() => array( 'course_a' => $row_a ),
 );
@@ -602,7 +609,7 @@ check( 'completed' === job()['status'] && 1 === count( array_filter( Fixture::$w
 
 Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line_retry', 'amount_minor' => 1299900 ) ) );
 $GLOBALS['options'] = array(
-	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	'home' => 'https://onlineastrologyclasses.com', 'siteurl' => 'https://onlineastrologyclasses.com',
 	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 	Mappings::option() => array( 'course_a' => $row_a ),
 );
@@ -643,7 +650,7 @@ check( 'completed' === job()['status'], 'transient authoritative API timeout rec
 
 Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line_manual', 'amount_minor' => 1299900 ) ) );
 $GLOBALS['options'] = array(
-	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	'home' => 'https://onlineastrologyclasses.com', 'siteurl' => 'https://onlineastrologyclasses.com',
 	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 	Mappings::option() => array( 'course_a' => $row_a ),
 );
@@ -659,7 +666,7 @@ check( 'completed' === job()['status'] && 1 === count( Fixture::$enrolments ), '
 Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line005', 'amount_minor' => 1299900 ) ) );
 Fixture::$fail['grant_timeout_after_write'] = true;
 $GLOBALS['options'] = array(
-	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	'home' => 'https://onlineastrologyclasses.com', 'siteurl' => 'https://onlineastrologyclasses.com',
 	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 	Mappings::option() => array( 'course_a' => $row_a ),
 );
@@ -670,7 +677,7 @@ process_due( $key );
 check( 'quarantined' === job()['status'] && 1 === count( Fixture::$writes ), 'ambiguous grant timeout is reviewed without repeating grant' );
 
 $GLOBALS['options'] = array(
-	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	'home' => 'https://onlineastrologyclasses.com', 'siteurl' => 'https://onlineastrologyclasses.com',
 	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 	Mappings::option() => array( 'course_a' => $row_a ),
 );
@@ -688,22 +695,26 @@ $cases = array(
 	'contact mismatch' => array( static function () { Fixture::$contact->id = 'othercontact'; }, 'contact_identity' ),
 	'order before processing boundary' => array( static function () { Fixture::$order->createdAt = '2026-12-16T23:59:59+00:00'; }, 'order_before_start' ),
 	'webhook amount mismatch' => array( static function () {}, 'payment_allocation' ),
+	'charge above 18% GST' => array( static function () { Fixture::$order->amount = Fixture::$transaction->amount = 15338.84; }, 'payment_allocation', '15338.84' ),
+	'charge below course price' => array( static function () { Fixture::$order->amount = Fixture::$transaction->amount = 12998.99; }, 'payment_allocation', '12998.99' ),
 	'missing order live mode' => array( static function () { unset( Fixture::$order->liveMode ); }, 'order_live_mode_missing' ),
 	'missing transaction live mode' => array( static function () { unset( Fixture::$transaction->liveMode ); }, 'transaction_live_mode_missing' ),
-	'conflicting live modes' => array( static function () { Fixture::$order->liveMode = true; }, 'payment_mode_conflict' ),
-	'reverse conflicting live modes' => array( static function () { Fixture::$transaction->liveMode = true; }, 'payment_mode_conflict' ),
-	'live modes' => array( static function () { Fixture::$order->liveMode = Fixture::$transaction->liveMode = true; }, 'payment_live_mode' ),
+	'conflicting live modes' => array( static function () { Fixture::$order->liveMode = false; }, 'payment_mode_conflict' ),
+	'reverse conflicting live modes' => array( static function () { Fixture::$transaction->liveMode = false; }, 'payment_mode_conflict' ),
+	'test modes' => array( static function () { Fixture::$order->liveMode = Fixture::$transaction->liveMode = false; }, 'payment_test_mode' ),
+	'order marked as test' => array( static function () { Fixture::$order->markAsTest = true; }, 'payment_marked_test' ),
+	'transaction marked as test' => array( static function () { Fixture::$transaction->markAsTest = true; }, 'payment_marked_test' ),
 	'missing provider type' => array( static function () { unset( Fixture::$transaction->paymentProviderType ); }, 'transaction_provider_type_missing' ),
 	'wrong provider type' => array( static function () { Fixture::$transaction->paymentProviderType = 'razorpay'; }, 'transaction_provider_type' ),
 	'missing custom provider' => array( static function () { unset( Fixture::$transaction->customProvider ); }, 'transaction_custom_provider_missing' ),
 	'missing provider name' => array( static function () { unset( Fixture::$transaction->customProvider->name ); }, 'transaction_provider_name_missing' ),
 	'wrong provider name' => array( static function () { Fixture::$transaction->customProvider->name = 'Other'; }, 'transaction_provider_name' ),
 	'missing provider account' => array( static function () { unset( Fixture::$transaction->paymentProviderConnectedAccount ); }, 'transaction_provider_account_missing' ),
-	'live provider account' => array( static function () { Fixture::$transaction->paymentProviderConnectedAccount = 'rzp_live_fixture'; }, 'transaction_provider_account_not_test' ),
+	'test provider account' => array( static function () { Fixture::$transaction->paymentProviderConnectedAccount = 'rzp_test_fixture'; }, 'transaction_provider_account_test' ),
 );
 foreach ( $cases as $label => $case ) {
 	$GLOBALS['options'] = array(
-		'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+		'home' => 'https://onlineastrologyclasses.com', 'siteurl' => 'https://onlineastrologyclasses.com',
 		Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 		Mappings::option() => array( 'course_a' => $row_a ),
 	);
@@ -711,6 +722,7 @@ foreach ( $cases as $label => $case ) {
 	$case[0]();
 	$event = payload();
 	if ( 'webhook amount mismatch' === $label ) $event->customData->payment_amount = '1.00';
+	if ( isset( $case[2] ) ) $event->customData->payment_amount = $case[2];
 	Enrolment_Processor::enqueue_webhook( $event );
 	$key = process_key();
 	Enrolment_Processor::process( $key );
@@ -718,8 +730,24 @@ foreach ( $cases as $label => $case ) {
 		$label . ' quarantined with specific error before writes' );
 }
 
+// GHL adds GST for Indian billing addresses: a live charge of the course price
+// plus 18% GST is a valid payment and grants the course.
 $GLOBALS['options'] = array(
-	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	'home' => 'https://onlineastrologyclasses.com', 'siteurl' => 'https://onlineastrologyclasses.com',
+	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+	Mappings::option() => array( 'course_a' => $row_a ),
+);
+Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line_gst', 'amount_minor' => 1299900 ) ) );
+Fixture::$order->amount = Fixture::$transaction->amount = 15338.82;
+$event = payload();
+$event->customData->payment_amount = '15338.82';
+Enrolment_Processor::enqueue_webhook( $event );
+Enrolment_Processor::process( process_key() );
+check( 'completed' === job()['status'] && 1 === count( array_filter( Fixture::$writes, static function ( $write ) { return 'grant' === $write[0]; } ) ),
+	'live payment including India GST completes with one LMS grant' );
+
+$GLOBALS['options'] = array(
+	'home' => 'https://onlineastrologyclasses.com', 'siteurl' => 'https://onlineastrologyclasses.com',
 	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 	Mappings::option() => array( 'course_a' => $row_a ),
 );
@@ -732,7 +760,7 @@ check( 'quarantined' === job()['status'] && 'order_location_conflict' === job()[
 	'conflicting optional order location is quarantined before writes' );
 
 $GLOBALS['options'] = array(
-	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	'home' => 'https://onlineastrologyclasses.com', 'siteurl' => 'https://onlineastrologyclasses.com',
 	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 	Mappings::option() => array( 'course_a' => $row_a ),
 );
@@ -753,7 +781,7 @@ $reconciliation = Enrolment_Processor::reconciliation_diagnostics();
 check( 'transport' === $reconciliation['last_error'], 'reconciliation API failures are surfaced safely' );
 
 $GLOBALS['options'] = array(
-	'home' => 'https://staging.onlineastrologyclasses.com', 'siteurl' => 'https://staging.onlineastrologyclasses.com',
+	'home' => 'https://onlineastrologyclasses.com', 'siteurl' => 'https://onlineastrologyclasses.com',
 	Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
 	Mappings::option() => array( 'course_a' => $row_a ),
 );
@@ -859,11 +887,11 @@ $job_without_history = array_values( array_filter( Enrolment_Processor::diagnost
 check( 1 === count( $job_without_history ) && null === $job_without_history[0]['last_manual_reprocess'],
 	'diagnostics return null manual history when no reprocessing occurred' );
 
-$environment = 'production';
+$environment = 'development';
 $writes = count( Fixture::$writes );
-check( ! Config::enrolment_processing(), 'production disables processing despite constants' );
+check( ! Config::enrolment_processing(), 'development environment disables processing despite constants' );
 Enrolment_Processor::process( process_key() );
-check( $writes === count( Fixture::$writes ), 'production guard blocks all writes' );
+check( $writes === count( Fixture::$writes ), 'environment guard blocks all writes' );
 Enrolment_Processor::recover_queue();
-check( 15 === count( $worker_events() ), 'production blocks queue recovery from scheduling jobs' );
+check( 15 === count( $worker_events() ), 'development environment blocks queue recovery from scheduling jobs' );
 echo 'PASS: ' . $GLOBALS['checks'] . " enrolment-engine fixture checks.\n";

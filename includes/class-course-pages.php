@@ -75,11 +75,11 @@ final class Course_Pages {
 	}
 
 	public static function linked_ids(): array {
-		return Config::staging() ? array_values( array_filter( array_map( 'intval', array_column( Mappings::all(), 'post' ) ) ) ) : array();
+		return Config::active() ? array_values( array_filter( array_map( 'intval', array_column( Mappings::all(), 'post' ) ) ) ) : array();
 	}
 
 	public static function details( int $id ): array {
-		if ( ! $id || ! Config::staging() ) {
+		if ( ! $id || ! Config::active() ) {
 			return array();
 		}
 		foreach ( Mappings::all() as $key => $row ) {

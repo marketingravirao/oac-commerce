@@ -49,7 +49,7 @@ function wp_set_script_translations( ...$args ) {}
 function wp_add_inline_script( $name, $inline ) { $GLOBALS['inline'] = $inline; }
 function wp_json_encode( $value ) { return json_encode( $value ); }
 function wp_next_scheduled( $hook, $args = array() ) { return false; }
-function rest_url( $path ) { return 'https://' . Config::HOST . '/wp-json/' . $path; }
+function rest_url( $path ) { return Config::origin() . '/wp-json/' . $path; }
 function admin_url( $path ) { return '/wp-admin/' . $path; }
 function plugin_dir_url( $file ) { return '/plugin/'; }
 function send_request( $route, $body = array(), $key = '' ) {
@@ -96,9 +96,9 @@ foreach ( $routes as $route => $definition ) {
 	$request->nonce = '';
 	verify( status_is( send_request( $route ), 403 ), 'nonce ' . $route );
 	$request->nonce = 'valid';
+	$environment = 'development';
+	verify( status_is( send_request( $route ), 403 ), 'allowed environment only ' . $route );
 	$environment = 'production';
-	verify( status_is( send_request( $route ), 403 ), 'staging only ' . $route );
-	$environment = 'staging';
 }
 verify( status_is( send_request( 'POST /diagnostics/enrolments/{id}/reprocess', revision_body() ), 400 ), 'quarantined reprocess requires explicit confirmation' );
 verify( status_is( send_request( 'POST /diagnostics/enrolments/{id}/repair-tags', revision_body() ), 400 ), 'tag repair requires explicit confirmation' );

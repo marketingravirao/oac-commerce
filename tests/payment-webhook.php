@@ -51,7 +51,8 @@ function current_user_can( $cap ) { return 'manage_options' === $cap && $GLOBALS
 function get_current_user_id() { return $GLOBALS['user']; }
 function wp_validate_auth_cookie( $value, $scheme ) { return $GLOBALS['cookie']; }
 function wp_verify_nonce( $nonce, $action ) { return 'wp_rest' === $action && 'valid' === $nonce; }
-function rest_url( $path ) { return 'https://' . Config::HOST . '/wp-json/' . $path; }
+function rest_url( $path ) { return 'https://onlineastrologyclasses.com/wp-json/' . $path; }
+function wp_next_scheduled( $hook, $args = array() ) { return false; }
 function register_rest_route( $namespace, $path, $args ) { $GLOBALS['routes'][ $args['methods'] . $path ] = $args; }
 function add_filter( $name, $callback, ...$args ) { $GLOBALS['filters'][ $name ] = $callback; }
 function dispatch( $r ) {
@@ -81,11 +82,11 @@ $checks = $user = $cookie = 0;
 $admin = false;
 $cache = array();
 $clock = 1700000000;
-$env = 'staging';
+$env = 'production';
 $api = 'fixture_api_only';
 $secret = 'fixture_unique_webhook_key_123456789';
-$_SERVER = array( 'HTTP_HOST' => Config::HOST, 'REQUEST_METHOD' => 'POST' );
-$opts = array( 'home' => 'https://' . Config::HOST, 'siteurl' => 'https://' . Config::HOST,
+$_SERVER = array( 'HTTP_HOST' => 'onlineastrologyclasses.com', 'REQUEST_METHOD' => 'POST' );
+$opts = array( 'home' => 'https://' . 'onlineastrologyclasses.com', 'siteurl' => 'https://' . 'onlineastrologyclasses.com',
 	Config::OPTION => array( 'location_id' => 'loc123', 'store_id' => 'store' ) );
 Rest::register();
 $r = new Request();
@@ -101,9 +102,9 @@ $r->headers['X-OAC-Webhook-Secret'] = $secret;
 $api = $secret;
 rejected( $r, 503 );
 $api = 'fixture_api_only';
-$env = 'production';
+$env = 'development';
 rejected( $r, 403 );
-$env = 'staging';
+$env = 'production';
 $_SERVER['REQUEST_METHOD'] = 'GET';
 rejected( $r, 405 );
 $_SERVER['REQUEST_METHOD'] = 'POST';
@@ -153,9 +154,9 @@ foreach ( array( $read, $clear ) as $action ) {
 	$admin = true;
 	rejected( $action, 403 );
 	$action->headers['X-WP-Nonce'] = 'valid';
-	$env = 'production';
+	$env = 'development';
 	rejected( $action, 403 );
-	$env = 'staging';
+	$env = 'production';
 }
 $diag = dispatch( $read )['paymentWebhook'];
 $event = $diag['events'][0];

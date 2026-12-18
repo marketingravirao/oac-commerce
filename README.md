@@ -1,4 +1,49 @@
-# OAC Commerce 0.4.0
+# OAC Commerce 1.0.0 (live)
+
+`main` is the live build. It runs on the site it is installed on and accepts **live payments only**. The earlier staging build, which accepted only Razorpay test payments, is kept on the `oac-commerce-test-mode` branch.
+
+## What 1.0.0 changes
+
+| Area | Test-mode build (`oac-commerce-test-mode`) | Live build (`main`) |
+| --- | --- | --- |
+| Where it runs | Only `staging.onlineastrologyclasses.com`, environment `staging` | The host of the site's own WordPress Address and Site Address (both HTTPS, same host), environment `production` or `staging`. Optional `OAC_COMMERCE_HOST` pins the host. |
+| Payments accepted | `liveMode` false and a `rzp_test_` Razorpay account | `liveMode` true on order and transaction, not `markAsTest`, Razorpay account not `rzp_test_`. Test payments go to review and never grant access. |
+| Enrolment flags | `OAC_COMMERCE_ENROLMENT_ENABLED`, `OAC_COMMERCE_TEST_ENROLMENT_ENABLED`, `OAC_COMMERCE_ENROLMENT_START_AT` | `OAC_COMMERCE_ENROLMENT_ENABLED` and `OAC_COMMERCE_ENROLMENT_START_AT` |
+| GST | Charge had to equal the course prices | Charge may be the course prices (no tax) or the prices plus at most 18% GST, with one paisa rounding allowance per course. GHL decides the tax by billing location. Anything else goes to review. |
+| GHL bridge script | Staging address written into the file | Uses the address it is loaded from. The "Return to your cart" link now goes to `/cart/`. |
+
+`Config::staging()` remains as an alias of `Config::active()` so the theme keeps working.
+
+## Going live checklist
+
+1. **wp-config.php on the live server** (before "That's all, stop editing"):
+   ```php
+   define( 'WP_ENVIRONMENT_TYPE', 'production' );
+   define( 'OAC_GHL_TOKEN', '…live private integration token…' );
+   define( 'OAC_COMMERCE_WEBHOOK_SECRET', '…new random secret, not the staging one…' );
+   define( 'OAC_COMMERCE_ENROLMENT_ENABLED', true );
+   define( 'OAC_COMMERCE_ENROLMENT_START_AT', '2026-12-20T00:00:00+05:30' ); // launch time; older orders are never imported
+   // Optional: define( 'OAC_COMMERCE_HOST', 'onlineastrologyclasses.com' );
+   ```
+   WordPress Address and Site Address must both be `https://` on the same host.
+2. **Server cron**: if WP-Cron is disabled, run `wp cron event run --due-now` every minute, as on staging.
+3. **Install** `oac-commerce-1.0.0.zip` together with the theme that uses it. Activate. `/checkout/` and `/order-confirmation/` are created if missing.
+4. **OAC Commerce → Settings**: save the live location ID and the **live store ID**, set the **live checkout URL** (must be on `app.onlineastrologyclasses.com` or `store.onlineastrologyclasses.com`), then **Test saved location**.
+5. **OAC Commerce → Courses**: **Refresh catalogue**, check all prices against GHL, confirm each course's LMS product/offer and CRM value, then enable the courses.
+6. **GHL live checkout page**:
+   - Load the bridge from the live site: `<script src="https://LIVE-SITE/wp-content/plugins/oac-commerce/assets/ghl-checkout-bridge.js"></script>` (replace the staging reference).
+   - Paste `docs/ghl-checkout-design.css`.
+   - Set the post-payment redirect to `https://LIVE-SITE/order-confirmation/`.
+   - Remove any old `?oac_test=cart` test script.
+7. **GHL payment webhook**: point it at `https://LIVE-SITE/wp-json/oac-commerce/v1/webhooks/payment` with the new `X-OAC-Webhook-Secret` header.
+8. **Razorpay**: connect the live Razorpay keys inside GHL and make sure the store is not in test mode.
+9. **First real order**: buy one course with a real card, then check Diagnostics: the order should be `completed`, with one LMS grant, the CRM record and the tags. If GHL reports the order differently (for example tax inside line prices), it goes to review instead of granting access. Then refund it in GHL. Refunds do not remove access automatically, so remove it by hand.
+
+Known limits that still apply: duplicate payments cannot be prevented inside GHL checkout, a different email typed in GHL is not tied to the WordPress account, confirmation matches the single recent order for the contact, and refunds do not revoke access automatically.
+
+---
+
+# Earlier documentation (0.4.0)
 
 Phase 2.2 redesigns a native WordPress React interface under **OAC Commerce**. Local review only. Staging remains on the owner-reported v0.2.0. No cart, checkout, payment, enrolment or GHL write functionality is introduced.
 

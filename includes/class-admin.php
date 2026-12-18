@@ -50,7 +50,7 @@ final class Admin {
 	}
 
 	public static function enqueue( $hook ): void {
-		if ( ! isset( self::$screens[ $hook ] ) || ! current_user_can( 'manage_options' ) || ! Config::staging() ) {
+		if ( ! isset( self::$screens[ $hook ] ) || ! current_user_can( 'manage_options' ) || ! Config::active() ) {
 			return;
 		}
 		$meta = require dirname( PLUGIN_FILE ) . '/build/index.asset.php';
@@ -69,8 +69,8 @@ final class Admin {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			wp_die( 'Access denied.', '', array( 'response' => 403 ) );
 		}
-		if ( ! Config::staging() ) {
-			echo '<p>OAC Commerce requires the authorized HTTPS staging environment.</p>';
+		if ( ! Config::active() ) {
+			echo '<p>OAC Commerce requires HTTPS on the WordPress address of this site (production or staging environment).</p>';
 			return;
 		}
 		echo '<div class="wrap" id="oac-admin"><p>Loading OAC Commerce&hellip;</p></div>';

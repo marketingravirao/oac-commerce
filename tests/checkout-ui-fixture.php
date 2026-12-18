@@ -8,7 +8,7 @@ namespace {
 	foreach ( array( 'esc_html', 'esc_attr', 'esc_url' ) as $name ) {
 		if ( ! function_exists( $name ) ) eval( "function $name( \$s ) { return htmlspecialchars( (string) \$s, ENT_QUOTES ); }" );
 	}
-	function rest_url( $path ) { return 'https://staging.onlineastrologyclasses.com/wp-json/' . $path; }
+	function rest_url( $path ) { return 'https://onlineastrologyclasses.com/wp-json/' . $path; }
 	function wp_create_nonce( $action ) { return 'fixture'; }
 	function wp_login_url( $to ) { return '/login/'; }
 	function get_permalink() { return '/checkout/'; }

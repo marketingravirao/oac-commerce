@@ -98,7 +98,7 @@ final class Mappings {
 	}
 
 	public static function change( string $original, array $input, bool $remove = false ): string {
-		if ( ! current_user_can( 'manage_options' ) || ! Config::staging() || ! Config::ids()['location_id'] ) {
+		if ( ! current_user_can( 'manage_options' ) || ! Config::active() || ! Config::ids()['location_id'] ) {
 			return 'blocked';
 		}
 		$rows = self::all();

@@ -9,7 +9,7 @@ define( 'OAC_GHL_TOKEN', 'checkout_fixture_token_only' );
 
 class Config {
 	public static $staging = true;
-	public static function staging(): bool { return self::$staging; }
+	public static function active(): bool { return self::$staging; }
 	public static function ids(): array {
 		return array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' );
 	}
@@ -17,6 +17,15 @@ class Config {
 
 class Catalogue {
 	public static function syncing(): bool { return false; }
+	// Same rule as the plugin; tests/taxes.php covers the real implementation.
+	public static function charge_matches( array $amounts, int $charged ): bool {
+		$subtotal = array_sum( $amounts );
+		$max_tax = 0;
+		foreach ( $amounts as $amount ) {
+			$max_tax += intdiv( $amount, 100 ) * 18 + intdiv( ( $amount % 100 ) * 18 + 50, 100 ) + 1;
+		}
+		return $amounts && $charged >= $subtotal && $charged <= $subtotal + $max_tax;
+	}
 	public static function minor( $amount ): ?int {
 		if ( is_float( $amount ) ) {
 			$amount = json_encode( $amount );
@@ -71,7 +80,7 @@ class Fixture {
 			'currency' => 'INR',
 			'amount' => $total,
 			'items' => $items,
-			'liveMode' => false,
+			'liveMode' => true,
 		);
 		self::$orders = array( self::order_row() );
 		self::$transactions = array( (object) array(
@@ -82,10 +91,10 @@ class Fixture {
 			'currency' => 'INR',
 			'amount' => $total,
 			'amountRefunded' => 0,
-			'liveMode' => false,
+			'liveMode' => true,
 			'paymentProviderType' => 'custom-provider',
 			'customProvider' => (object) array( 'name' => 'Razorpay' ),
-			'paymentProviderConnectedAccount' => 'rzp_test_fixture',
+			'paymentProviderConnectedAccount' => 'rzp_live_fixture',
 		) );
 		self::$failure = false;
 		self::$versions = array();
@@ -201,6 +210,22 @@ $multi['total_minor'] = 2599800;
 check_status( 'confirmed' === GHL_API::checkout_payment_status( $multi, 'student@example.org' )['status'],
 	'verified multi-course line items confirm as a single payment' );
 
+// GHL decides tax by billing location: India adds 18% GST, international adds none.
+foreach ( array( 'India GST' => '15338.82', 'no tax' => 12999, 'rounding allowance' => '15338.83' ) as $case => $charged ) {
+	Fixture::reset();
+	Fixture::$order->amount = $charged;
+	Fixture::$transactions[0]->amount = $charged;
+	check_status( 'confirmed' === GHL_API::checkout_payment_status( $session, 'student@example.org' )['status'],
+		'charge with ' . $case . ' confirms' );
+}
+foreach ( array( 'more than 18% GST' => '15338.84', 'less than the course price' => '12998.99' ) as $case => $charged ) {
+	Fixture::reset();
+	Fixture::$order->amount = $charged;
+	Fixture::$transactions[0]->amount = $charged;
+	check_status( 'review' === GHL_API::checkout_payment_status( $session, 'student@example.org' )['status'],
+		'charge with ' . $case . ' requires review' );
+}
+
 Fixture::reset();
 Fixture::$orders = array();
 check_status( 'pending' === GHL_API::checkout_payment_status( $session, 'student@example.org' )['status'],
@@ -242,10 +267,12 @@ check_status( 'review' === GHL_API::checkout_payment_status( $session, 'student@
 
 foreach ( array(
 	'refund' => static function () { Fixture::$transactions[0]->amountRefunded = 100; },
-	'transaction_live_mode' => static function () { Fixture::$transactions[0]->liveMode = true; },
-	'order_live_mode' => static function () { Fixture::$order->liveMode = true; },
+	'transaction_test_mode' => static function () { Fixture::$transactions[0]->liveMode = false; },
+	'order_test_mode' => static function () { Fixture::$order->liveMode = false; },
+	'both_test_mode' => static function () { Fixture::$order->liveMode = Fixture::$transactions[0]->liveMode = false; },
 	'test_marker_conflict' => static function () { Fixture::$transactions[0]->markAsTest = true; },
-	'provider_account' => static function () { Fixture::$transactions[0]->paymentProviderConnectedAccount = 'rzp_live_fixture'; },
+	'test_provider_account' => static function () { Fixture::$transactions[0]->paymentProviderConnectedAccount = 'rzp_test_fixture'; },
+	'empty_provider_account' => static function () { Fixture::$transactions[0]->paymentProviderConnectedAccount = ''; },
 	'provider_name' => static function () { Fixture::$transactions[0]->customProvider->name = 'Other'; },
 	'payment_amount' => static function () { Fixture::$transactions[0]->amount = 12998; },
 	'currency' => static function () { Fixture::$order->currency = 'USD'; },
@@ -290,7 +317,7 @@ check_status( 'unavailable' === GHL_API::checkout_payment_status( $session, 'stu
 Fixture::reset();
 Config::$staging = false;
 check_status( 'review' === GHL_API::checkout_payment_status( $session, 'student@example.org' )['status'],
-	'payment status lookup is disabled outside staging' );
+	'payment status lookup is disabled when the site guard fails' );
 Config::$staging = true;
 
 echo 'PASS: ' . $checks . " checkout payment verification checks.\n";

@@ -6,8 +6,10 @@ if ( 'cli' !== PHP_SAPI ) {
 define( 'ABSPATH', __DIR__ );
 
 class Config {
-	public static function staging() { return true; }
-	public const HOST = 'staging.onlineastrologyclasses.com';
+	public static function active() { return true; }
+	public static function host() { return self::HOST; }
+	public static function origin() { return 'https://' . self::HOST; }
+	public const HOST = 'onlineastrologyclasses.com';
 }
 class GHL_API {
 	public static function resolve_contact( $email ) { return array( 'status' => $GLOBALS['resolution'] ); }
@@ -83,7 +85,7 @@ check( false === $method->invoke( null ), 'missing auth origin denied' );
 $_SERVER['HTTP_ORIGIN'] = 'https://evil.example';
 $_SERVER['HTTP_X_OAC_AUTH'] = '1';
 check( false === $method->invoke( null ), 'foreign auth origin denied' );
-$_SERVER['HTTP_ORIGIN'] = 'https://staging.onlineastrologyclasses.com';
+$_SERVER['HTTP_ORIGIN'] = 'https://onlineastrologyclasses.com';
 check( true === $method->invoke( null ), 'approved staging origin allowed' );
 
 $logout = new \ReflectionMethod( Account::class, 'secure_login' );

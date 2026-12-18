@@ -43,7 +43,7 @@ final class Rest {
 		if ( ! $user || $user !== wp_validate_auth_cookie( '', 'logged_in' ) ) {
 			return self::error( 'blocked', 401 );
 		}
-		if ( ! current_user_can( 'manage_options' ) || ! Config::staging()
+		if ( ! current_user_can( 'manage_options' ) || ! Config::active()
 			|| ! wp_verify_nonce( $request->get_header( 'X-WP-Nonce' ) ?? '', 'wp_rest' ) ) {
 			return self::error( 'blocked', 403 );
 		}

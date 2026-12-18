@@ -10,7 +10,7 @@ final class Catalogue_Admin {
 		'duplicate'    => 'A course key, payment ID, CRM value or linked post is already in use.',
 		'write_failed' => 'WordPress could not save these mappings.',
 		'saved'        => 'Mappings saved. Sync to load newly linked prices.',
-		'blocked'      => 'Course administration is restricted to the HTTPS staging site.',
+		'blocked'      => 'Course administration requires HTTPS on the WordPress address of this site.',
 		'refresh'      => 'No current snapshot. Refresh to retrieve prices.',
 		'credential'   => 'Check the server credential.',
 		'forbidden'    => 'Check product and price read permissions.',
@@ -53,7 +53,7 @@ final class Catalogue_Admin {
 		if ( ! current_user_can( 'manage_options' ) ) {
 			wp_die( 'Access denied.', '', array( 'response' => 403 ) );
 		}
-		if ( ! Config::staging() ) {
+		if ( ! Config::active() ) {
 			echo '<p>' . esc_html( self::MESSAGES['blocked'] ) . '</p>';
 			return;
 		}
