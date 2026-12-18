@@ -16,6 +16,7 @@ final class Checkout {
 		add_action( 'admin_init', array( self::class, 'ensure_pages' ) );
 		add_action( 'admin_notices', array( self::class, 'page_notices' ) );
 		add_action( 'template_redirect', array( self::class, 'private_pages' ) );
+		add_action( 'wp_enqueue_scripts', array( self::class, 'page_assets' ), 20 );
 	}
 
 	public static function private_pages(): void {
@@ -27,6 +28,13 @@ final class Checkout {
 		}
 		nocache_headers();
 		header( 'Cache-Control: private, no-store' );
+	}
+
+	/** Load styles in the head so the page does not flash unstyled before the shortcode runs. */
+	public static function page_assets(): void {
+		if ( Config::staging() && is_page( array( 'checkout', 'order-confirmation' ) ) ) {
+			self::enqueue_assets();
+		}
 	}
 
 	public static function ensure_pages(): void {
@@ -119,20 +127,24 @@ final class Checkout {
 		}
 		self::enqueue_assets();
 		if ( ! is_user_logged_in() || ! Account::customer( wp_get_current_user() ) ) {
-			return '<section class="oac-checkout"><h2>Sign in to continue</h2><p>Return to your cart and sign in with the student account used for this purchase.</p><a class="oac-checkout-button" href="' . esc_url( wp_login_url( get_permalink() ) ) . '">Sign in</a><a href="' . esc_url( home_url( '/cart/' ) ) . '">Return to cart</a></section>';
+			return '<section class="oac-checkout">' . self::steps( 2 ) . '<div class="oac-checkout-panel"><h2>Sign in to continue</h2><p>Sign in with the student account you used for this purchase.</p><div class="oac-checkout-actions"><a class="oac-checkout-button" href="' . esc_url( wp_login_url( get_permalink() ) ) . '">Sign in</a><a href="' . esc_url( home_url( '/cart/' ) ) . '">Return to cart</a></div></div></section>';
 		}
 		$checkout_url = Config::checkout_url();
 		$origin = Config::checkout_origin();
 		if ( '' === $checkout_url || '' === $origin ) {
-			return '<section class="oac-checkout"><h2>Checkout unavailable</h2><p>Secure checkout is not configured. Please contact support.</p><a href="' . esc_url( home_url( '/cart/' ) ) . '">Return to cart</a></section>';
+			return '<section class="oac-checkout">' . self::steps( 2 ) . '<div class="oac-checkout-panel"><h2>Checkout is unavailable</h2><p>Your cart is saved. Please contact support to complete your purchase.</p><div class="oac-checkout-actions"><a class="oac-checkout-button" href="' . esc_url( home_url( '/contact/' ) ) . '">Contact support</a><a href="' . esc_url( home_url( '/cart/' ) ) . '">Return to cart</a></div></div></section>';
 		}
 		return '<section class="oac-checkout" data-oac-checkout data-checkout-url="' . esc_attr( $checkout_url )
 			. '" data-checkout-origin="' . esc_attr( $origin ) . '" data-confirmation-url="' . esc_attr( home_url( '/order-confirmation/' ) )
 			. '" data-cart-url="' . esc_attr( home_url( '/cart/' ) ) . '" data-resume-url="' . esc_attr( rest_url( Rest::NS . '/checkout/resume' ) )
 			. '" data-resume-nonce="' . esc_attr( wp_create_nonce( 'wp_rest' ) ) . '">'
-			. '<div class="oac-checkout-loading" data-oac-checkout-loading role="status" aria-live="polite"><span class="oac-checkout-skeleton"></span><span class="oac-checkout-skeleton"></span><span class="oac-checkout-skeleton"></span><p>Preparing your secure checkout…</p></div>'
-			. '<iframe class="oac-checkout-frame" data-oac-checkout-frame title="Secure OAC checkout" loading="eager" referrerpolicy="strict-origin-when-cross-origin" hidden></iframe>'
-			. '<div class="oac-checkout-error" data-oac-checkout-error role="alert" hidden><p data-oac-checkout-message>Checkout could not be initialized.</p><a data-oac-checkout-fallback target="_blank" rel="noopener noreferrer" hidden>Open secure checkout in a new tab</a><a href="' . esc_url( home_url( '/cart/' ) ) . '">Return to your cart</a></div>'
+			. self::steps( 2 )
+			. '<p class="oac-checkout-account">Your courses will be added to <strong>' . esc_html( wp_get_current_user()->user_email ) . '</strong>. Use this email in the form below.</p>'
+			. '<div class="oac-checkout-loading" data-oac-checkout-loading role="status" aria-live="polite"><p>Opening your secure checkout…</p>'
+			. '<div class="oac-checkout-skeleton" aria-hidden="true"><div><span></span><span></span><span></span><span></span></div><div><span></span><span></span><span></span></div></div></div>'
+			. '<iframe class="oac-checkout-frame" data-oac-checkout-frame title="Secure OAC checkout" loading="eager" allow="payment" referrerpolicy="strict-origin-when-cross-origin" hidden></iframe>'
+			. '<div class="oac-checkout-panel" data-oac-checkout-error role="alert" hidden><h2>Checkout did not open</h2><p data-oac-checkout-message>Checkout could not be initialized.</p>'
+			. '<div class="oac-checkout-actions"><a class="oac-checkout-button" href="' . esc_url( home_url( '/cart/' ) ) . '">Return to your cart</a><a href="" data-oac-checkout-retry>Try again</a><a data-oac-checkout-fallback target="_blank" rel="noopener noreferrer" hidden>Open checkout in a new tab</a></div></div>'
 			. '</section>';
 	}
 
@@ -144,15 +156,27 @@ final class Checkout {
 		$my_courses = home_url( '/my-courses/' );
 		$support = home_url( '/contact/' );
 		if ( ! is_user_logged_in() || ! Account::customer( wp_get_current_user() ) ) {
-			return '<section class="oac-confirmation"><h2>Order status</h2><p>Sign in with the student account used at checkout to view verified payment and course access status.</p><a class="oac-checkout-button" href="' . esc_url( wp_login_url( get_permalink() ) ) . '">Sign in</a><a href="' . esc_url( $support ) . '">Contact support</a></section>';
+			return '<section class="oac-confirmation">' . self::steps( 3 ) . '<div class="oac-checkout-panel"><h2>Sign in to see your order</h2><p>Sign in with the student account used at checkout to view your payment and course access status.</p><div class="oac-checkout-actions"><a class="oac-checkout-button" href="' . esc_url( wp_login_url( get_permalink() ) ) . '">Sign in</a><a href="' . esc_url( $support ) . '">Contact support</a></div></div></section>';
 		}
 		return '<section class="oac-confirmation" data-oac-order-confirmation data-status-url="' . esc_attr( rest_url( Rest::NS . '/checkout/status' ) )
 			. '" data-nonce="' . esc_attr( wp_create_nonce( 'wp_rest' ) ) . '" data-my-courses-url="' . esc_attr( $my_courses )
 			. '" data-support-url="' . esc_attr( $support ) . '">'
+			. self::steps( 3 ) . '<div class="oac-checkout-panel">'
 			. '<div data-oac-confirmation-status role="status" aria-live="polite"><h2>Verifying your payment</h2><p>We are checking your order directly with the payment and course systems. This page visit does not confirm payment.</p></div>'
 			. '<ul class="oac-confirmation-courses" data-oac-confirmation-courses hidden></ul>'
-			. '<div class="oac-confirmation-actions"><a class="oac-checkout-button" data-oac-my-courses href="' . esc_url( $my_courses ) . '" hidden>Access My Courses</a><a data-oac-support href="' . esc_url( $support ) . '">Contact support</a></div>'
+			. '<div class="oac-checkout-actions"><a class="oac-checkout-button" data-oac-my-courses href="' . esc_url( $my_courses ) . '" hidden>Access My Courses</a><a data-oac-support href="' . esc_url( $support ) . '">Contact support</a></div></div>'
 			. '</section>';
+	}
+
+	private static function steps( int $current ): string {
+		$html = '<ol class="oac-checkout-steps" aria-label="Checkout progress">';
+		foreach ( array( 1 => 'Cart', 2 => 'Payment', 3 => 'Confirmation' ) as $number => $label ) {
+			$text = 1 === $number && 2 === $current
+				? '<a href="' . esc_url( home_url( '/cart/' ) ) . '">' . $label . '</a>'
+				: '<span>' . $label . '</span>';
+			$html .= '<li' . ( $number === $current ? ' aria-current="step"' : '' ) . '>' . $text . '</li>';
+		}
+		return $html . '</ol>';
 	}
 
 	private static function enqueue_assets(): void {

@@ -1,211 +1,265 @@
-.site-width.content-page > article:has(.oac-checkout),
-.site-width.content-page > article:has(.oac-confirmation) {
-	max-width: none;
+/* The page colour matches the section colour in docs/ghl-checkout-design.css, so the frame has no visible edge. */
+.content-page:has(> article > :is(.oac-checkout, .oac-confirmation)) {
+	--oac-ink: #111833;
+	--oac-muted: #505668;
+	--oac-gold: #785825;
+	--oac-paper: #fffcf6;
+	--oac-red: #aa3926;
+	--oac-page: #ece8e1;
+	--oac-rule: 1px solid rgb(122 90 38 / 28%);
+	--oac-display: var(--font-heading, 'Instrument Serif', Georgia, serif);
+	padding-block: clamp(2rem, 4.5vw, 4rem) clamp(3rem, 6vw, 6rem);
+	background: var(--oac-page);
+	box-shadow: 0 0 0 100vmax var(--oac-page);
+	clip-path: inset(0 -100vmax);
+}
+
+.content-page > article:has(> :is(.oac-checkout, .oac-confirmation)) {
+	/* 1216px: the GHL section's 1280px limit less its side padding, so both sets of edges line up. */
+	max-width: 76rem;
+	margin-inline: auto;
+}
+
+.content-page > article:has(> :is(.oac-checkout, .oac-confirmation)) > h1 {
+	margin: 0 0 1.25rem;
+	color: var(--oac-ink);
+	font: 400 clamp(3rem, 5.5vw, 5rem)/1.02 var(--oac-display);
+	letter-spacing: -0.02em;
 }
 
 .oac-checkout,
 .oac-confirmation {
-	--oac-ink: var(--color-night, #111833);
-	--oac-gold: var(--color-brass-dark, #7a5a26);
-	box-sizing: border-box;
-	width: min(100%, 80rem);
-	margin: 0 auto;
-	padding: clamp(1.25rem, 3vw, 2.5rem) 0;
+	position: relative;
 	color: var(--oac-ink);
-	font: 400 1rem/1.6 var(--font-body, 'DM Sans', sans-serif);
+	font: 400 1rem/1.6 'Hanken Grotesk', var(--font-body, sans-serif);
 }
 
-.oac-checkout *,
-.oac-confirmation * {
+:is(.oac-checkout, .oac-confirmation) * {
 	box-sizing: border-box;
 	min-width: 0;
 }
 
-.oac-checkout [hidden],
-.oac-confirmation [hidden] {
-	display: none !important;
-}
-
-.oac-checkout :is(h1, h2, p),
-.oac-confirmation :is(h1, h2, p) {
+:is(.oac-checkout, .oac-confirmation) :is(h2, p, ol, ul) {
 	margin: 0;
+	padding: 0;
 	color: inherit;
 }
 
-.oac-checkout :is(h1, h2),
-.oac-confirmation :is(h1, h2) {
-	font: 400 clamp(2rem, 4vw, 3.25rem)/1.08 var(--font-heading, 'Instrument Serif', serif);
-	letter-spacing: -0.02em;
-}
-
-.oac-checkout > :not(iframe),
-.oac-confirmation > * {
-	max-width: 100%;
-}
-
-.oac-checkout-loading {
-	display: grid;
-	gap: 0.9rem;
-	max-width: 44rem;
-	margin: 2rem auto;
-	padding: clamp(1.25rem, 3vw, 2rem);
-	border: 1px solid rgb(122 90 38 / 24%);
-	border-radius: 1rem;
-	background: #fffdf8;
-}
-
-.oac-checkout-loading p {
-	padding-top: 0.3rem;
-	color: #5b5b5b;
-}
-
-.oac-checkout-skeleton {
-	display: block;
-	width: 100%;
-	height: 1.15rem;
-	border-radius: 0.4rem;
-	background: linear-gradient(90deg, #eee9df 25%, #f8f5ef 50%, #eee9df 75%);
-	background-size: 220% 100%;
-	animation: oac-checkout-shimmer 1.4s ease-in-out infinite;
-}
-
-.oac-checkout-skeleton:first-child {
-	width: 55%;
-	height: 2.2rem;
-}
-
-.oac-checkout-skeleton:last-of-type {
-	width: 78%;
-}
-
-@keyframes oac-checkout-shimmer {
-	to { background-position: -220% 0; }
-}
-
-.oac-checkout-frame {
-	display: block;
-	width: 100%;
-	min-height: 42rem;
-	border: 0;
-	border-radius: 0.8rem;
-	background: #fff;
-}
-
-.oac-checkout-error,
-.oac-confirmation {
-	display: grid;
-	gap: 1.1rem;
-}
-
-.oac-checkout-error {
-	max-width: 44rem;
-	margin: 2rem auto;
-	padding: clamp(1.25rem, 3vw, 2rem);
-	border: 1px solid rgb(122 90 38 / 24%);
-	border-radius: 1rem;
-	background: #fffdf8;
-}
-
-.oac-checkout-error[hidden],
-.oac-confirmation [hidden] {
+:is(.oac-checkout, .oac-confirmation) [hidden] {
 	display: none;
 }
 
-.oac-checkout-error a,
-.oac-confirmation a {
-	width: fit-content;
-	color: var(--oac-gold);
-	text-underline-offset: 0.2em;
-}
-
-.oac-checkout-button {
+:is(.oac-checkout, .oac-confirmation) a:not(.oac-checkout-button) {
 	display: inline-flex;
-	min-height: 3rem;
 	align-items: center;
-	justify-content: center;
-	padding: 0.75rem 1.35rem;
-	border: 1px solid var(--oac-ink);
-	border-radius: 99rem;
-	background: var(--oac-ink);
-	color: #fff !important;
-	font-weight: 600;
-	text-decoration: none;
+	min-height: 2.75rem;
+	color: inherit;
+	text-decoration: underline;
+	text-decoration-color: #b08a45;
+	text-underline-offset: 0.35rem;
 }
 
-.oac-confirmation {
-	max-width: 54rem;
-	margin: clamp(1.5rem, 5vw, 4rem) auto;
-	padding: clamp(1.5rem, 4vw, 3rem);
-	border: 1px solid rgb(122 90 38 / 24%);
-	border-radius: 1.2rem;
-	background: #fffdf8;
-	box-shadow: 0 0.7rem 2.4rem rgb(17 24 51 / 6%);
+:is(.oac-checkout, .oac-confirmation) a:not(.oac-checkout-button)[hidden] {
+	display: none;
 }
 
-.oac-confirmation [data-oac-confirmation-status] {
-	display: grid;
-	gap: 0.8rem;
+:is(.oac-checkout, .oac-confirmation) a:not(.oac-checkout-button):hover {
+	color: var(--oac-red);
 }
 
-.oac-confirmation [data-oac-confirmation-status] p {
-	max-width: 42rem;
-	color: #4d4d4d;
-}
-
-.oac-confirmation-courses {
-	display: grid;
-	gap: 0;
-	margin: 0;
-	padding: 0;
-	list-style: none;
-	border-top: 1px solid rgb(122 90 38 / 20%);
-}
-
-.oac-confirmation-courses li {
-	display: flex;
-	justify-content: space-between;
-	gap: 1rem;
-	padding: 0.9rem 0;
-	border-bottom: 1px solid rgb(122 90 38 / 20%);
-}
-
-.oac-confirmation-courses li span:last-child {
-	color: #5b5b5b;
-	text-align: right;
-}
-
-.oac-confirmation-actions {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 1rem 1.5rem;
-}
-
-.oac-checkout :is(a, button):focus-visible,
-.oac-confirmation :is(a, button):focus-visible {
+:is(.oac-checkout, .oac-confirmation) a:focus-visible {
 	outline: 3px solid var(--oac-gold);
 	outline-offset: 3px;
 }
 
-@media (max-width: 42rem) {
-	.oac-checkout-frame {
-		min-height: 38rem;
-		border-radius: 0;
-	}
+/* Progress */
+.oac-checkout-steps {
+	display: flex;
+	align-items: center;
+	border-top: var(--oac-rule);
+	color: var(--oac-muted) !important;
+	list-style: none;
+}
 
-	.oac-confirmation-courses li {
-		align-items: flex-start;
-		flex-direction: column;
-		gap: 0.25rem;
-	}
+.oac-checkout-steps li {
+	display: flex;
+	align-items: center;
+	min-height: 3.5rem;
+}
 
-	.oac-confirmation-courses li span:last-child {
-		text-align: left;
+.oac-checkout-steps li + li::before {
+	width: clamp(1rem, 5vw, 3.5rem);
+	height: 1px;
+	margin-inline: clamp(0.6rem, 2vw, 1.1rem);
+	background: #b08a45;
+	content: '';
+}
+
+.oac-checkout-steps [aria-current] {
+	color: var(--oac-ink);
+	font-weight: 700;
+}
+
+.oac-checkout-account {
+	max-width: 46rem;
+	overflow-wrap: anywhere;
+}
+
+/* Embedded checkout. The side offset cancels the padding inside the GHL section. */
+.oac-checkout-frame {
+	--frame-inset: clamp(12px, 3vw, 32px);
+	display: block;
+	width: calc(100% + 2 * var(--frame-inset));
+	max-width: none;
+	height: 42rem;
+	margin-inline: calc(-1 * var(--frame-inset));
+	border: 0;
+	background: var(--oac-page);
+}
+
+/* Keep the frame laid out while it loads, so the form starts at its real width. */
+.oac-checkout .oac-checkout-frame[hidden] {
+	position: absolute;
+	top: 0;
+	left: 0;
+	display: block;
+	height: 1px;
+	visibility: hidden;
+	pointer-events: none;
+}
+
+/* Loading */
+.oac-checkout-loading {
+	display: grid;
+	gap: 1rem;
+	padding-top: clamp(1.25rem, 3vw, 2rem);
+}
+
+.oac-checkout-loading p {
+	color: var(--oac-muted);
+}
+
+.oac-checkout-skeleton {
+	display: grid;
+	grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+	align-items: start;
+	gap: clamp(20px, 4vw, 48px);
+}
+
+.oac-checkout-skeleton div {
+	display: grid;
+	gap: 1.1rem;
+	padding: clamp(18px, 3vw, 32px);
+	border: var(--oac-rule);
+	border-radius: 0.75rem;
+	background: var(--oac-paper);
+}
+
+.oac-checkout-skeleton span {
+	height: 3.1rem;
+	border-radius: 0.35rem;
+	background: #eee6d9;
+	animation: oac-checkout-pulse 1.6s ease-in-out infinite alternate;
+}
+
+.oac-checkout-skeleton span:first-child {
+	width: 55%;
+	height: 2rem;
+}
+
+@keyframes oac-checkout-pulse {
+	to { opacity: 0.45; }
+}
+
+/* Messages and order status */
+.oac-checkout-panel {
+	display: grid;
+	gap: 1.25rem;
+	max-width: 48rem;
+	margin-top: clamp(1.25rem, 3vw, 2rem);
+	padding: clamp(1.25rem, 4vw, 2.5rem);
+	border: var(--oac-rule);
+	border-radius: 0.75rem;
+	background: var(--oac-paper);
+	box-shadow: 0 8px 32px rgb(17 24 51 / 4%);
+}
+
+.oac-checkout-panel h2 {
+	font: 400 clamp(1.9rem, 4vw, 2.6rem)/1.12 var(--oac-display);
+	letter-spacing: -0.015em;
+	text-wrap: balance;
+}
+
+.oac-checkout-panel p {
+	max-width: 38rem;
+	color: var(--oac-muted);
+}
+
+.oac-confirmation [data-oac-confirmation-status] {
+	display: grid;
+	gap: 0.75rem;
+}
+
+.oac-checkout-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem 1.5rem;
+}
+
+.oac-checkout-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 3rem;
+	padding: 0.75rem 1.35rem;
+	border-radius: 0.35rem;
+	background: var(--oac-red);
+	color: #fff;
+	font-weight: 600;
+	text-decoration: none;
+}
+
+.oac-checkout-button:hover {
+	background: var(--oac-ink);
+}
+
+.oac-confirmation-courses {
+	border-top: var(--oac-rule);
+	list-style: none;
+}
+
+.oac-confirmation-courses li {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: 0.25rem 1rem;
+	padding: 0.9rem 0;
+	border-bottom: var(--oac-rule);
+}
+
+.oac-confirmation-courses li span:first-child {
+	font-weight: 600;
+}
+
+.oac-confirmation-courses li span:last-child {
+	color: var(--oac-muted);
+}
+
+@media (max-width: 900px) {
+	.oac-checkout-skeleton {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
+
+@media (max-width: 30rem) {
+	.oac-checkout-button {
+		width: 100%;
 	}
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.oac-checkout-skeleton {
+	.oac-checkout-skeleton span {
 		animation: none;
 	}
 }

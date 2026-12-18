@@ -15,11 +15,19 @@
 		const errorBox = checkout.querySelector('[data-oac-checkout-error]');
 		const message = checkout.querySelector('[data-oac-checkout-message]');
 		const fallback = checkout.querySelector('[data-oac-checkout-fallback]');
+		const retry = checkout.querySelector('[data-oac-checkout-retry]');
 		const token = /^#oac_checkout=([a-f0-9]{64})$/.exec(window.location.hash);
 		const contextId = new URLSearchParams(window.location.search).get('oac_context') || '';
 		let target;
 		let timer;
 		let failed = false;
+
+		if (retry) {
+			retry.addEventListener('click', function (event) {
+				event.preventDefault();
+				window.location.reload();
+			});
+		}
 
 		function fail(text) {
 			if (failed) return;
