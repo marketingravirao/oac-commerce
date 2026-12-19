@@ -240,6 +240,10 @@ final class Config {
 		if ( ! self::valid_checkout_url( $url ) ) {
 			return 'invalid';
 		}
+		// update_option() returns false for an unchanged value, which is not a failure.
+		if ( get_option( self::CHECKOUT_OPTION, '' ) === $url ) {
+			return 'saved';
+		}
 		return update_option( self::CHECKOUT_OPTION, $url, false ) ? 'saved' : 'save_failed';
 	}
 }

@@ -150,6 +150,11 @@ verify( false === $diag['paymentWebhook']['processing_health']['cli_execution_el
 	&& 'enrolment_disabled' === $diag['paymentWebhook']['processing_health']['blocked_reason'],
 	'diagnostics explain disabled enrolment processing without secrets' );
 verify( false === strpos( serialize( array( $diag, $listing, $options, $inline ) ), $credential ), 'no token in responses, settings or inline script' );
+$checkout = 'https://store.onlineastrologyclasses.com/checkout';
+foreach ( array( 'first', 'unchanged' ) as $label ) {
+	verify( 'saved' === send_request( 'PUT /settings', revision_body() + array( 'ids' => $ids, 'checkout_url' => $checkout ) )['result'], $label . ' checkout URL save' );
+	verify( $checkout === send_request( 'GET /settings' )['checkout_url'], 'settings returns the saved checkout URL' );
+}
 verify( 'saved' === send_request( 'PUT /settings', revision_body() + array( 'ids' => array( 'location_id' => 'Next', 'store_id' => 'Store' ) ) )['result']
 	&& null === send_request( 'GET /overview' )['status']['connection'], 'new location untested' );
 define( 'OAC_COMMERCE_LEGACY_ADMIN', true );

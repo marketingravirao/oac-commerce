@@ -19,6 +19,7 @@ final class Operations {
 		'invalid'      => 'Check the identifiers, course post and verified CRM value.',
 		'duplicate'    => 'A key, payment ID, CRM value or post is already mapped.',
 		'write_failed' => 'WordPress could not save the changes.',
+		'save_failed'  => 'WordPress could not save the settings.',
 		'conflict'     => 'Another operation changed the data or is running. Reload before retrying.',
 		'confirm'      => 'Explicit confirmation is required.',
 		'blocked'      => 'Access denied.',

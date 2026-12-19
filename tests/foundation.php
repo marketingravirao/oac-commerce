@@ -53,6 +53,10 @@ function is_ssl() { return $GLOBALS['ssl']; }
 function wp_parse_url( $url ) { return parse_url( $url ); }
 function get_option( $key, $default = false ) { return $GLOBALS['options'][ $key ] ?? $default; }
 function update_option( $key, $value, $autoload ) {
+	// Like WordPress: an unchanged value is not written and returns false.
+	if ( array_key_exists( $key, $GLOBALS['options'] ) && $GLOBALS['options'][ $key ] === $value ) {
+		return false;
+	}
 	$GLOBALS['options'][ $key ] = $value;
 	return true;
 }
@@ -167,6 +171,7 @@ foreach ( array(
 	'https://store.onlineastrologyclasses.com/',
 ) as $checkout_url ) {
 	verify( 'saved' === Config::save_checkout_url( $checkout_url ), 'allowlisted checkout URL' );
+	verify( 'saved' === Config::save_checkout_url( $checkout_url ), 'unchanged checkout URL saves' );
 	verify( $checkout_url === Config::checkout_url(), 'validated checkout URL retained' );
 	verify( 'https://' . parse_url( $checkout_url, PHP_URL_HOST ) === Config::checkout_origin(), 'exact checkout origin derived' );
 }

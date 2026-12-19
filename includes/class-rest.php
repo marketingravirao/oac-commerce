@@ -137,7 +137,7 @@ final class Rest {
 			return array( 'result' => $result );
 		}
 		$status = array( 'invalid' => 400, 'confirm' => 400, 'configuration' => 400, 'duplicate' => 409,
-			'conflict' => 409, 'blocked' => 403, 'limited' => 429, 'write_failed' => 500 );
+			'conflict' => 409, 'blocked' => 403, 'limited' => 429, 'write_failed' => 500, 'save_failed' => 500 );
 		return self::error( $result, $status[ $result ] ?? 502 );
 	}
 
@@ -147,6 +147,7 @@ final class Rest {
 		$out = array( 'revision' => Operations::revision(), 'status' => Operations::diagnostics( $data ) );
 		if ( 'settings' === $path ) {
 			$out['ids'] = Config::ids();
+			$out['checkout_url'] = Config::checkout_url();
 		} elseif ( 'diagnostics' === $path ) {
 			$out['paymentWebhook'] = Payment_Webhook::diagnostics();
 			$out['checkout_url'] = Config::checkout_url();
