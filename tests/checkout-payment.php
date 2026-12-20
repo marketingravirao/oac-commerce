@@ -310,6 +310,39 @@ foreach ( array( 'failed', 'cancelled' ) as $status ) {
 		'explicit ' . $status . ' payment status is reported safely' );
 }
 
+// Live order shape: first card declined, second card paid, order left cancelled and unpaid.
+$retry_case = static function (): void {
+	Fixture::reset();
+	Fixture::$order->status = 'cancelled';
+	Fixture::$order->paymentStatus = 'unpaid';
+	Fixture::$transactions[0]->createdAt = '2026-12-20T07:55:46.714Z';
+	Fixture::$transactions[0]->chargeId = 'pay_FixturePaid01';
+	Fixture::$transactions[0]->chargeSnapshot = (object) array( 'id' => 'pay_FixturePaid01', 'captured' => true, 'amount_refunded' => 0, 'refund_status' => null );
+	Fixture::$transactions[] = (object) array(
+		'_id' => 'declined_000001', 'status' => 'failed', 'entityType' => 'order',
+		'entityId' => Fixture::$order->_id, 'createdAt' => '2026-12-20T07:54:08.478Z',
+	);
+};
+foreach ( array(
+	'paid retry after a declined card' => array( 'confirmed', static function () {} ),
+	'paid retry without a failed attempt' => array( 'review', static function () { array_pop( Fixture::$transactions ); } ),
+	'uncaptured retry' => array( 'review', static function () { Fixture::$transactions[0]->chargeSnapshot->captured = false; } ),
+	'refunded retry charge' => array( 'review', static function () { Fixture::$transactions[0]->chargeSnapshot->amount_refunded = 100; } ),
+	'refunded retry transaction' => array( 'review', static function () { Fixture::$transactions[0]->amountRefunded = 100; } ),
+	'charge that does not match' => array( 'review', static function () { Fixture::$transactions[0]->chargeSnapshot->id = 'pay_FixtureOther1'; } ),
+	'failure after the payment' => array( 'review', static function () { Fixture::$transactions[1]->createdAt = '2026-12-20T07:59:00.000Z'; } ),
+	'test-mode retry' => array( 'review', static function () { Fixture::$transactions[0]->liveMode = false; } ),
+	'wrong retry amount' => array( 'review', static function () { Fixture::$transactions[0]->amount = 12998; } ),
+	'two paid retries' => array( 'review', static function () { Fixture::$transactions[1]->status = 'succeeded'; } ),
+	'retry still in progress' => array( 'pending', static function () { Fixture::$transactions[0]->status = 'pending'; } ),
+	'every attempt failed' => array( 'cancelled', static function () { Fixture::$transactions[0]->status = 'failed'; } ),
+) as $case => $expect ) {
+	$retry_case();
+	$expect[1]();
+	check_status( $expect[0] === GHL_API::checkout_payment_status( $session, 'student@example.org' )['status'],
+		'cancelled order: ' . $case . ' is ' . $expect[0] );
+}
+
 Fixture::reset();
 Fixture::$contact->email = 'someone-else@example.org';
 check_status( 'review' === GHL_API::checkout_payment_status( $session, 'student@example.org' )['status'],

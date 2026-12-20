@@ -219,7 +219,8 @@ final class GHL_API {
 			if ( $cancelled && $failed ) {
 				return array( 'status' => 'review', 'reference' => substr( $order_id, -8 ) );
 			}
-			if ( $cancelled ) {
+			$retry = self::cancelled_unpaid( $order );
+			if ( $cancelled && ! $retry ) {
 				if ( 'completed' === $order_status || 'paid' === $payment_status ) {
 					return array( 'status' => 'review', 'reference' => substr( $order_id, -8 ) );
 				}
@@ -234,7 +235,7 @@ final class GHL_API {
 			if ( in_array( $payment_status, array( 'refunded', 'partially_refunded', 'partially-refunded' ), true ) ) {
 				return array( 'status' => 'review', 'reference' => substr( $order_id, -8 ) );
 			}
-			if ( 'completed' !== $order_status || 'paid' !== $payment_status ) {
+			if ( ! $retry && ( 'completed' !== $order_status || 'paid' !== $payment_status ) ) {
 				return array( 'status' => 'pending', 'reference' => substr( $order_id, -8 ) );
 			}
 
@@ -280,12 +281,20 @@ final class GHL_API {
 				$failed_transactions = array_filter( $transactions, static function ( $transaction ) {
 					return in_array( strtolower( (string) ( $transaction->status ?? '' ) ), array( 'failed', 'cancelled', 'canceled' ), true );
 				} );
+				if ( $retry ) {
+					// A retry may still be in progress. Only report cancelled once every attempt has ended.
+					return array( 'status' => count( $failed_transactions ) === count( $transactions ) ? 'cancelled' : 'pending',
+						'reference' => substr( $order_id, -8 ) );
+				}
 				return array( 'status' => $failed_transactions ? 'review' : 'pending', 'reference' => substr( $order_id, -8 ) );
 			}
 			if ( 1 !== count( $succeeded ) ) {
 				return array( 'status' => 'review' );
 			}
 			$transaction = reset( $succeeded );
+			if ( $retry && ! self::paid_by_retry( $order, $transaction, $transactions ) ) {
+				return array( 'status' => 'review', 'reference' => substr( $order_id, -8 ) );
+			}
 			$transaction_amount = Catalogue::minor( $transaction->amount ?? null );
 			$refunded = self::checkout_minor( $transaction->amountRefunded ?? null, true );
 			if ( 'INR' !== strtoupper( (string) ( $transaction->currency ?? '' ) )
@@ -301,6 +310,42 @@ final class GHL_API {
 		} catch ( \Throwable $error ) {
 			return array( 'status' => 'unavailable' );
 		}
+	}
+
+	/** GHL leaves an order like this when one attempt failed, even if a later attempt was paid. */
+	public static function cancelled_unpaid( object $order ): bool {
+		return in_array( strtolower( (string) ( $order->status ?? '' ) ), array( 'cancelled', 'canceled' ), true )
+			&& 'unpaid' === strtolower( (string) ( $order->paymentStatus ?? '' ) );
+	}
+
+	/**
+	 * Whether a cancelled, unpaid order was really paid by a retry. Needs a captured,
+	 * unrefunded Razorpay charge, and every other attempt must be earlier and failed.
+	 * Callers still check the amount, currency, live mode and provider.
+	 */
+	public static function paid_by_retry( object $order, object $paid, array $transactions ): bool {
+		$charge = $paid->chargeSnapshot ?? null;
+		$charge_id = $paid->chargeId ?? null;
+		$paid_at = is_string( $paid->createdAt ?? null ) ? strtotime( $paid->createdAt ) : false;
+		if ( ! self::cancelled_unpaid( $order ) || 'succeeded' !== strtolower( (string) ( $paid->status ?? '' ) )
+			|| false === $paid_at || ! is_string( $charge_id ) || ! preg_match( '/^pay_[A-Za-z0-9]{6,40}$/D', $charge_id )
+			|| ! is_object( $charge ) || $charge_id !== ( $charge->id ?? null ) || true !== ( $charge->captured ?? null )
+			|| 0 !== ( $charge->amount_refunded ?? null ) || ! empty( $charge->refund_status ) ) {
+			return false;
+		}
+		$failed = 0;
+		foreach ( $transactions as $other ) {
+			if ( ( $other->_id ?? null ) === ( $paid->_id ?? null ) ) {
+				continue;
+			}
+			$at = is_string( $other->createdAt ?? null ) ? strtotime( $other->createdAt ) : false;
+			if ( ! in_array( strtolower( (string) ( $other->status ?? '' ) ), array( 'failed', 'cancelled', 'canceled' ), true )
+				|| false === $at || $at > $paid_at ) {
+				return false;
+			}
+			++$failed;
+		}
+		return $failed > 0;
 	}
 
 	private static function checkout_read( string $path, array $params = array(), string $version = 'v3' ) {

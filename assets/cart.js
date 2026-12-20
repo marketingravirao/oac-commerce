@@ -190,7 +190,7 @@
 			if (!student.message) panel.append(node('p', 'Remove the marked courses to continue.'));
 			const owned = states.includes('owned');
 			const help = node('a', owned ? 'My courses →' : 'Contact support →');
-			help.href = owned ? '/my-courses/' : '/contact/';
+			help.href = owned ? '/my-courses/' : '/contact-us/';
 			panel.append(help);
 		} else {
 			const checkout = button('Continue to payment', 'checkout');

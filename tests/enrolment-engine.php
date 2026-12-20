@@ -59,6 +59,7 @@ class Fixture {
 	public static $fail = array();
 	public static $orders = array();
 	public static $notifications = 0;
+	public static $other_attempts = array();
 
 	public static function reset( array $items = array() ): void {
 		$amount = array_sum( array_column( $items, 'amount_minor' ) );
@@ -96,6 +97,7 @@ class Fixture {
 		self::$fail = array();
 		self::$orders = array();
 		self::$notifications = 0;
+		self::$other_attempts = array();
 	}
 
 	public static function transport( string $url, array $args ) {
@@ -119,7 +121,9 @@ class Fixture {
 			}
 			if ( '/payments/transactions' === $path ) {
 				if ( 'v3' !== $version || self::$transaction->entityId !== ( $query['entityId'] ?? '' ) ) return self::response( 400, array() );
-				return self::response( 200, array( 'data' => array( self::$transaction ), 'totalCount' => 1 ) );
+				return self::response( 200, array(
+					'data' => array_merge( array( self::$transaction ), self::$other_attempts ), 'totalCount' => 1 + count( self::$other_attempts ),
+				) );
 			}
 			if ( '/payments/orders' === $path ) {
 				if ( ! empty( self::$fail['orders_timeout'] ) ) {
@@ -887,11 +891,65 @@ $job_without_history = array_values( array_filter( Enrolment_Processor::diagnost
 check( 1 === count( $job_without_history ) && null === $job_without_history[0]['last_manual_reprocess'],
 	'diagnostics return null manual history when no reprocessing occurred' );
 
+// Live order shape: first card declined, second card paid, order left cancelled and unpaid.
+$paid_retry = static function () use ( $row_a ): void {
+	$GLOBALS['options'] = array(
+		'home' => 'https://onlineastrologyclasses.com', 'siteurl' => 'https://onlineastrologyclasses.com',
+		Config::OPTION => array( 'location_id' => 'x31fkxV6KjWe48HYdq6S', 'store_id' => '' ),
+		Mappings::option() => array( 'course_a' => $row_a ),
+	);
+	$GLOBALS['scheduled'] = array();
+	Fixture::reset( array( array( 'product' => $row_a['product'], 'price' => $row_a['price'], 'line' => 'line_retry', 'amount_minor' => 1299900 ) ) );
+	Fixture::$order->status = 'cancelled';
+	Fixture::$order->paymentStatus = 'unpaid';
+	Fixture::$transaction->createdAt = '2026-12-17T06:02:00.000Z';
+	Fixture::$transaction->chargeId = 'pay_FixturePaid01';
+	Fixture::$transaction->chargeSnapshot = (object) array( 'id' => 'pay_FixturePaid01', 'captured' => true, 'amount_refunded' => 0, 'refund_status' => null );
+	Fixture::$other_attempts = array( (object) array(
+		'_id' => 'declined1', 'status' => 'failed', 'entityType' => 'order', 'entityId' => 'order123', 'createdAt' => '2026-12-17T06:00:01.000Z',
+	) );
+	Fixture::$orders = array( Fixture::$order );
+};
+$paid_retry();
+Enrolment_Processor::enqueue_webhook( payload() );
+Enrolment_Processor::process( process_key() );
+check( 'completed' === job()['status'] && 1 === count( Fixture::$enrolments ) && 1 === count( Fixture::$records ),
+	'a paid retry on a cancelled order grants the course once' );
+$writes = count( Fixture::$writes );
+Enrolment_Processor::enqueue_webhook( payload() );
+Enrolment_Processor::process( process_key() );
+check( $writes === count( Fixture::$writes ), 'a repeated paid-retry webhook does not grant again' );
+foreach ( array(
+	'cancelled order without a failed attempt' => static function () { Fixture::$other_attempts = array(); },
+	'uncaptured charge' => static function () { Fixture::$transaction->chargeSnapshot->captured = false; },
+	'refunded charge' => static function () { Fixture::$transaction->chargeSnapshot->amount_refunded = 100; },
+	'failure after payment' => static function () { Fixture::$other_attempts[0]->createdAt = '2026-12-17T07:00:00.000Z'; },
+	'another attempt in progress' => static function () { Fixture::$other_attempts[0]->status = 'pending'; },
+	'refunded order' => static function () { Fixture::$order->paymentStatus = 'refunded'; },
+) as $label => $mutate ) {
+	$paid_retry();
+	$mutate();
+	Enrolment_Processor::enqueue_webhook( payload() );
+	Enrolment_Processor::process( process_key() );
+	check( 'quarantined' === job()['status'] && 'order_status' === job()['error'] && empty( Fixture::$writes ),
+		$label . ' is held before any write' );
+}
+$paid_retry();
+Enrolment_Processor::reconcile();
+check( 'queued' === job()['status'] && 'order123' === job()['order_id'], 'reconciliation finds a paid retry on a cancelled order' );
+$paid_retry();
+Fixture::$transaction->status = 'failed';
+Enrolment_Processor::reconcile();
+check( array() === (array) get_option( 'oac_enrolment_job_index', array() )
+	&& array() === Enrolment_Processor::reconciliation_diagnostics()['manual_review_orders'], 'reconciliation ignores genuinely cancelled orders' );
+$paid_retry();
+Enrolment_Processor::enqueue_webhook( payload() );
+
 $environment = 'development';
 $writes = count( Fixture::$writes );
 check( ! Config::enrolment_processing(), 'development environment disables processing despite constants' );
 Enrolment_Processor::process( process_key() );
 check( $writes === count( Fixture::$writes ), 'environment guard blocks all writes' );
 Enrolment_Processor::recover_queue();
-check( 15 === count( $worker_events() ), 'development environment blocks queue recovery from scheduling jobs' );
+check( 1 === count( $worker_events() ), 'development environment blocks queue recovery from scheduling jobs' );
 echo 'PASS: ' . $GLOBALS['checks'] . " enrolment-engine fixture checks.\n";

@@ -335,11 +335,14 @@ final class Enrolment_Processor {
 		if ( 'location' !== ( $order->altType ?? null ) ) {
 			throw new \RuntimeException( 'order_alt_type_mismatch' );
 		}
-		if ( 'completed' !== strtolower( (string) ( $order->status ?? '' ) ) ) {
-			throw new \RuntimeException( 'order_status' );
-		}
-		if ( 'paid' !== strtolower( (string) ( $order->paymentStatus ?? '' ) ) ) {
-			throw new \RuntimeException( 'order_payment_status' );
+		// transaction() decides whether a cancelled, unpaid order was paid by a retry.
+		if ( ! GHL_API::cancelled_unpaid( $order ) ) {
+			if ( 'completed' !== strtolower( (string) ( $order->status ?? '' ) ) ) {
+				throw new \RuntimeException( 'order_status' );
+			}
+			if ( 'paid' !== strtolower( (string) ( $order->paymentStatus ?? '' ) ) ) {
+				throw new \RuntimeException( 'order_payment_status' );
+			}
 		}
 		if ( 'INR' !== strtoupper( (string) ( $order->currency ?? '' ) ) ) {
 			throw new \RuntimeException( 'order_currency' );
@@ -399,6 +402,9 @@ final class Enrolment_Processor {
 			|| 'INR' !== strtoupper( (string) ( $txn->currency ?? '' ) )
 			|| 0 !== self::minor( $txn->amountRefunded ?? null ) ) {
 			throw new \RuntimeException( 'transaction_authority' );
+		}
+		if ( GHL_API::cancelled_unpaid( $order ) && ! GHL_API::paid_by_retry( $order, $txn, $transactions ) ) {
+			throw new \RuntimeException( 'order_status' );
 		}
 		$order_amount = self::minor( $order->amount ?? null );
 		$txn_amount = self::minor( $txn->amount ?? null );
@@ -1450,14 +1456,18 @@ final class Enrolment_Processor {
 			}
 			foreach ( $list as $order ) {
 				$created = is_object( $order ) && is_string( $order->createdAt ?? null ) ? strtotime( $order->createdAt ) : false;
+				$retry = is_object( $order ) && GHL_API::cancelled_unpaid( $order );
 				if ( false === $created || $created < max( $start, $state['watermark'] - 86400 ) || $created > $state['upper']
-					|| 'completed' !== strtolower( (string) ( $order->status ?? '' ) )
-					|| 'paid' !== strtolower( (string) ( $order->paymentStatus ?? '' ) )
+					|| ( ! $retry && ( 'completed' !== strtolower( (string) ( $order->status ?? '' ) )
+						|| 'paid' !== strtolower( (string) ( $order->paymentStatus ?? '' ) ) ) )
 					|| ! self::id( $order->_id ?? null ) || ! self::id( $order->contactId ?? null ) ) {
 					continue;
 				}
 				try {
 					$transactions = self::transaction_candidates( $order->_id, Config::ids()['location_id'] );
+					if ( $retry && ! $transactions ) {
+						continue; // Genuinely cancelled: nothing was paid.
+					}
 					if ( 1 !== count( $transactions ) ) {
 						$state['reviews'][ $order->_id ] = 'ambiguous_transaction';
 						continue;

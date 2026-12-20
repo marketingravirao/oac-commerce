@@ -130,16 +130,23 @@
 	const statusBox = confirmation.querySelector('[data-oac-confirmation-status]');
 	const courseList = confirmation.querySelector('[data-oac-confirmation-courses]');
 	const coursesButton = confirmation.querySelector('[data-oac-my-courses]');
+	// GHL can take minutes to record a paid retry after a failed attempt, so keep checking for about six minutes.
+	const maxAttempts = 30;
+	const waiting = ['pending', 'unavailable', 'cancelled', 'failed'];
 	let attempts = 0;
 	let finished = false;
+
+	function checkAgain() {
+		if (!finished && attempts < maxAttempts) window.setTimeout(checkStatus, attempts < 10 ? 5000 : 15000);
+	}
 
 	const copy = {
 		pending: ['Payment verification pending', 'We are waiting for the payment provider to confirm your order. This page visit is not payment confirmation.'],
 		unavailable: ['Payment status temporarily unavailable', 'We could not verify the order right now. This page will retry for a short time.'],
 		not_found: ['Order not matched', 'We could not safely match this checkout to your account. Contact support if you completed a payment.'],
 		review: ['Payment needs review', 'The payment details did not match the verified checkout. Contact support; no course access is inferred from this page.'],
-		failed: ['Payment failed', 'The payment provider reported that this payment failed. You can return to your cart to try again.'],
-		cancelled: ['Payment cancelled', 'The payment provider reported that this payment was cancelled. You can return to your cart to try again.'],
+		failed: ['Payment not confirmed', 'The payment system has not confirmed this payment. If money was debited, do not pay again: this page will keep checking for a few minutes. If it does not update, contact support with your payment reference. If no money was debited, you can return to your cart.'],
+		cancelled: ['Payment not confirmed', 'The payment system has not confirmed this payment. If money was debited, do not pay again: this page will keep checking for a few minutes. If it does not update, contact support with your payment reference. If no money was debited, you can return to your cart.'],
 	};
 
 	function show(title, description) {
@@ -153,11 +160,7 @@
 
 	function render(data) {
 		const status = copy[data.status] ? data.status : 'unavailable';
-		if (status !== 'pending' && status !== 'unavailable') {
-			show(copy[status][0], copy[status][1]);
-			finished = true;
-			return;
-		}
+		finished = !waiting.includes(status);
 		show(copy[status][0], copy[status][1]);
 	}
 
@@ -196,7 +199,7 @@
 	}
 
 	async function checkStatus() {
-		if (finished || attempts >= 10) return;
+		if (finished || attempts >= maxAttempts) return;
 		++attempts;
 		try {
 			const response = await fetch(confirmation.dataset.statusUrl, {
@@ -210,14 +213,14 @@
 			if (!response.ok || !data || typeof data.status !== 'string') throw new Error('unavailable');
 			if ('confirmed' === data.status) {
 				displayConfirmed(data);
-				if (!finished && attempts < 10) window.setTimeout(checkStatus, 5000);
+				checkAgain();
 				return;
 			}
 			render(data);
-			if (!finished && attempts < 10) window.setTimeout(checkStatus, 5000);
+			checkAgain();
 		} catch (error) {
 			render({ status: 'unavailable' });
-			if (attempts < 10) window.setTimeout(checkStatus, 5000);
+			checkAgain();
 		}
 	}
 

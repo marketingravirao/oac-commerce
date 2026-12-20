@@ -132,7 +132,7 @@ final class Checkout {
 		$checkout_url = Config::checkout_url();
 		$origin = Config::checkout_origin();
 		if ( '' === $checkout_url || '' === $origin ) {
-			return '<section class="oac-checkout">' . self::steps( 2 ) . '<div class="oac-checkout-panel"><h2>Checkout is unavailable</h2><p>Your cart is saved. Please contact support to complete your purchase.</p><div class="oac-checkout-actions"><a class="oac-checkout-button" href="' . esc_url( home_url( '/contact/' ) ) . '">Contact support</a><a href="' . esc_url( home_url( '/cart/' ) ) . '">Return to cart</a></div></div></section>';
+			return '<section class="oac-checkout">' . self::steps( 2 ) . '<div class="oac-checkout-panel"><h2>Checkout is unavailable</h2><p>Your cart is saved. Please contact support to complete your purchase.</p><div class="oac-checkout-actions"><a class="oac-checkout-button" href="' . esc_url( home_url( '/contact-us/' ) ) . '">Contact support</a><a href="' . esc_url( home_url( '/cart/' ) ) . '">Return to cart</a></div></div></section>';
 		}
 		return '<section class="oac-checkout" data-oac-checkout data-checkout-url="' . esc_attr( $checkout_url )
 			. '" data-checkout-origin="' . esc_attr( $origin ) . '" data-confirmation-url="' . esc_attr( home_url( '/order-confirmation/' ) )
@@ -154,7 +154,7 @@ final class Checkout {
 		}
 		self::enqueue_assets();
 		$my_courses = home_url( '/my-courses/' );
-		$support = home_url( '/contact/' );
+		$support = home_url( '/contact-us/' );
 		if ( ! is_user_logged_in() || ! Account::customer( wp_get_current_user() ) ) {
 			return '<section class="oac-confirmation">' . self::steps( 3 ) . '<div class="oac-checkout-panel"><h2>Sign in to see your order</h2><p>Sign in with the student account used at checkout to view your payment and course access status.</p><div class="oac-checkout-actions"><a class="oac-checkout-button" href="' . esc_url( wp_login_url( get_permalink() ) ) . '">Sign in</a><a href="' . esc_url( $support ) . '">Contact support</a></div></div></section>';
 		}
