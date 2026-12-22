@@ -11,7 +11,7 @@
 	);
 	const inlineAuth = document.querySelector('.oac-inline-auth');
 	let cart, busy = false;
-	let pendingPostAdd = 0;
+	let pendingPostAdds = [];
 	function node(tag, text) {
 		const el = document.createElement(tag);
 		if (text !== undefined) el.textContent = text;
@@ -274,15 +274,27 @@
 			}
 			let feedback = ['add', 'remove', 'accept'].includes(op) ? 'Cart updated.' : '';
 			if (op === 'read') {
-				const postId = Number(new URLSearchParams(window.location.search).get('oac_post'));
-				if (postId) {
+				// ?oac_post=12 adds one course; ?oac_post=12,13,14 (Complete Path) adds several.
+				const postIds = (new URLSearchParams(window.location.search).get('oac_post') || '')
+					.split(',').map(Number).filter((id) => Number.isInteger(id) && id > 0).slice(0, 20);
+				if (postIds.length) {
 					const url = new URL(window.location.href);
 					url.searchParams.delete('oac_post');
 					window.history.replaceState(null, '', url);
-					const key = Object.keys(cart.courses).find((courseKey) => cart.courses[courseKey].post === postId);
-					if (!key) feedback = 'This course is no longer available. No item was added.';
-					if (key && !Object.prototype.hasOwnProperty.call(cart.items, key)) {
-						pendingPostAdd = key;
+					let missing = 0;
+					postIds.forEach((postId) => {
+						const key = Object.keys(cart.courses).find((courseKey) => cart.courses[courseKey].post === postId);
+						if (!key) missing++;
+						else if (!Object.prototype.hasOwnProperty.call(cart.items, key) && !pendingPostAdds.includes(key)) {
+							pendingPostAdds.push(key);
+						}
+					});
+					if (missing) {
+						feedback = postIds.length === 1
+							? 'This course is no longer available. No item was added.'
+							: missing === 1
+								? 'One of these courses is no longer available and was not added.'
+								: missing + ' of these courses are no longer available and were not added.';
 					}
 				}
 			}
@@ -299,10 +311,8 @@
 		} finally {
 			busy = false;
 			roots.forEach((r) => r.removeAttribute('aria-busy'));
-			if (pendingPostAdd) {
-				const key = pendingPostAdd;
-				pendingPostAdd = 0;
-				update('add', key);
+			if (pendingPostAdds.length) {
+				update('add', pendingPostAdds.shift());
 				return;
 			}
 			if (focusRoot) {
