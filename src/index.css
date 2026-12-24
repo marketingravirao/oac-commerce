@@ -562,3 +562,4 @@
 #oac-admin .oac-zoom .oac-actions { flex-wrap: wrap; }
 #oac-admin .oac-zoom-steps a { display: inline; padding: 0; border: 0; text-decoration: underline; text-underline-offset: 3px; }
 #oac-admin .cardBox input[type='checkbox'] { min-height: 0; padding: 0; box-shadow: none; }
+#oac-admin .components-notice__content a { display: inline; padding: 0; border: 0; text-decoration: underline; text-underline-offset: 3px; }

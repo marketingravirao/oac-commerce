@@ -731,6 +731,7 @@ export default function Sessions({ data, run, busy }) {
 	const rows = data.rows.map((r) => ({ ...r, start: r.start * 1000, end: r.end * 1000 }));
 	const [view, setView] = useState('all');
 	const [day, setDay] = useState(null);
+	const [calendarKey, setCalendarKey] = useState(0);
 	const [editing, edit] = useState(null);
 	const [removing, remove] = useState(null);
 	const [detailsId, openDetails] = useState(null);
@@ -953,26 +954,36 @@ export default function Sessions({ data, run, busy }) {
 			<div className="oac-sessions-grid">
 				<Card title="Calendar" icon={CalendarDays}>
 					<DatePicker
+						key={calendarKey}
 						currentDate={day ? day + 'T12:00:00' : null}
 						onChange={(value) => setDay(value.slice(0, 10))}
 						events={rows.filter((r) => r.session.status !== 'draft').map((r) => ({ date: new Date(r.session.date + 'T12:00:00') }))}
 						startOfWeek={1}
 					/>
-					<small>Days with a session have a dot. Choose a day to see its sessions.</small>
-					{day && (
-						<div className="line oac-day-actions">
-							<Button onClick={() => setDay(null)}>Show all</Button>
+					<small>Days with a session have a dot. Choose a day to see its sessions, or press “Today” to come back to today.</small>
+					<div className="line oac-day-actions">
+						<Button
+							onClick={() => {
+								const d = new Date();
+								setDay(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'));
+								setCalendarKey((k) => k + 1);
+							}}
+						>
+							Today
+						</Button>
+						{day && <Button onClick={() => setDay(null)}>Show all</Button>}
+						{day && (
 							<Button disabled={busy} onClick={() => edit(blank(day))}>
 								<Plus aria-hidden="true" />
 								Add on this day
 							</Button>
-						</div>
-					)}
+						)}
+					</div>
 					<div className="oac-howto">
 						<h3>How it works</h3>
 						<ol>
-							<li>Schedule the meeting in Zoom. If Zoom is connected (OAC Commerce → Settings), it arrives here as a draft by itself; otherwise copy its invitation link.</li>
-							<li>Open the draft (or choose “Add session”), add the course and description, and set the status to “Published”.</li>
+							<li>Schedule the meeting in Zoom. If Zoom is connected (OAC Commerce → Settings), it arrives here by itself, already published; otherwise copy its invitation link.</li>
+							<li>Open the session (or choose “Add session”) and add the course and description.</li>
 							<li>The session appears at once in the Live Sessions calendar on the Our Courses page, in each visitor’s own time zone.</li>
 							<li>The “Join on Zoom” button appears at the time you choose. Visitors can add the session to Google Calendar, Apple Calendar or Outlook.</li>
 							<li>Changes made in Zoom update the session automatically. To repeat a hand-entered session next month, choose “Duplicate for next month” in its ••• menu.</li>
