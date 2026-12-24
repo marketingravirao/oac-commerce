@@ -5,6 +5,7 @@ import { Notice, Spinner, TextControl } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
 import apiFetch from '@wordpress/api-fetch';
 import Courses from './courses';
+import Enquiries from './enquiries';
 import './generated.css';
 import './index.css';
 import { Card, Button, Badge } from './ui';
@@ -31,6 +32,7 @@ const routes = {
 	courses: 'catalogue',
 	diagnostics: 'diagnostics',
 	settings: 'settings',
+	enquiries: 'enquiries',
 };
 const date = (ts) => {
 	const value = Number(ts);
@@ -551,7 +553,7 @@ export function App({ page }) {
 			return true;
 		} catch (e) {
 			if (saved || e?.code === 'oac_conflict') setData(null);
-			else if (path === 'catalogue/refresh' || path === 'connection' || path.endsWith('/repair-tags')) {
+			else if (path === 'catalogue/refresh' || path === 'connection' || path.endsWith('/repair-tags') || path.startsWith('enquiries/')) {
 				try {
 					await read();
 				} catch {
@@ -601,6 +603,8 @@ export function App({ page }) {
 			{data &&
 				(page === 'courses' ? (
 					<Courses {...{ data, run, busy, request, alert }} />
+				) : page === 'enquiries' ? (
+					<Enquiries {...{ data, run, busy }} />
 				) : page === 'settings' ? (
 					<Settings {...{ data, run, busy }} />
 				) : (

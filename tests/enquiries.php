@@ -29,6 +29,8 @@ final class Operations {
 final class GHL_API {
 	public static $calls = array();
 	public static $answers = array();
+	public static $errors = array(); // HighLevel's message per route, for refused requests.
+	public static $enquiry_error = '';
 	public static function enquiry_request( string $path, string $method, array $body = array() ) {
 		$route = $method . ' ' . strtok( $path, '?' );
 		self::$calls[] = array( $route, $body );
@@ -36,6 +38,7 @@ final class GHL_API {
 		if ( is_array( $answer ) ) {
 			$answer = count( $answer ) > 1 ? array_shift( self::$answers[ $route ] ) : $answer[0];
 		}
+		self::$enquiry_error = is_string( $answer ) ? ( self::$errors[ $route ] ?? '' ) : '';
 		return is_callable( $answer ) ? $answer( $body ) : $answer;
 	}
 	public static function count( string $route ): int {
@@ -67,6 +70,14 @@ function get_post_meta( $id, $key, $single ) { return $GLOBALS['meta'][ $id ][ $
 function update_post_meta( $id, $key, $value ) { $GLOBALS['meta'][ $id ][ $key ] = $value; }
 function delete_post_meta( $id, $key ) { unset( $GLOBALS['meta'][ $id ][ $key ] ); }
 function wp_schedule_single_event( $time, $hook, $args ) { $GLOBALS['events'][] = array( $time, $hook, $args ); }
+function wp_next_scheduled( $hook, $args = array() ) {
+	foreach ( $GLOBALS['events'] as $event ) {
+		if ( $hook === $event[1] && $args === $event[2] ) {
+			return $event[0];
+		}
+	}
+	return false;
+}
 function sanitize_text_field( $value ) { return trim( preg_replace( '/[\r\n\t ]+/', ' ', strip_tags( $value ) ) ); }
 function sanitize_textarea_field( $value ) { return trim( strip_tags( $value ) ); }
 function sanitize_email( $value ) { return trim( $value ); }
@@ -174,7 +185,9 @@ GHL_API::$answers['POST /objects/custom_objects.enquiry/records'] = (object) arr
 GHL_API::$answers['POST /associations/relations'] = array( 'transport', (object) array( 'id' => 'REL1' ) );
 $meta[7] = array( '_oac_enquiry' => $data + array( 'page' => 'https://example.com/', 'submitted_at' => '2026-12-24T10:00:00+00:00' ), '_oac_ghl_status' => 'pending', '_oac_ghl_attempts' => 0 );
 
+GHL_API::$errors['POST /associations/relations'] = 'Network timeout';
 verify( 'transport' === Enquiries::send( 7 ), 'first attempt fails at the link step' );
+verify( 'link' === $meta[7]['_oac_ghl_error_step'] && 'Network timeout' === $meta[7]['_oac_ghl_error_detail'], 'the failed step and HighLevel\'s message are saved' );
 verify( 'failed' === $meta[7]['_oac_ghl_status'] && 'CON1' === $meta[7]['_oac_ghl_contact'] && 'REC1' === $meta[7]['_oac_ghl_record'], 'finished steps are saved' );
 verify( 1 === count( $events ) && 'oac_enquiry_send' === $events[0][1] && $events[0][0] >= time() + 299, 'a retry is scheduled in 5 minutes' );
 $creates = array_values( array_filter( GHL_API::$calls, static fn( $call ) => 'POST /contacts/' === $call[0] ) );
@@ -189,7 +202,7 @@ verify( 'sent' === Enquiries::send( 7 ), 'retry completes' );
 verify( 0 === GHL_API::count( 'POST /contacts/' ) && 0 === GHL_API::count( 'POST /objects/custom_objects.enquiry/records' ), 'retry does not repeat finished steps' );
 $relation = GHL_API::$calls[0][1];
 verify( 'ASSOC1' === $relation['associationId'] && 'REC1' === $relation['firstRecordId'] && 'CON1' === $relation['secondRecordId'], 'record is linked to the contact' );
-verify( 'sent' === $meta[7]['_oac_ghl_status'] && ! isset( $meta[7]['_oac_ghl_error'] ), 'status is sent' );
+verify( 'sent' === $meta[7]['_oac_ghl_status'] && ! isset( $meta[7]['_oac_ghl_error'] ) && ! isset( $meta[7]['_oac_ghl_error_detail'] ), 'status is sent, error cleared' );
 GHL_API::$calls = array();
 verify( 'sent' === Enquiries::send( 7 ) && array() === GHL_API::$calls, 'a sent enquiry is never sent twice' );
 
@@ -206,14 +219,30 @@ $meta[9] = array( '_oac_enquiry' => $data, '_oac_ghl_status' => 'pending', '_oac
 GHL_API::$answers['POST /objects/custom_objects.enquiry/records'] = 'http_404';
 verify( 'http_404' === Enquiries::send( 9 ) && ! isset( $options['oac_enquiry_schema'] ), 'record 404 clears the flag' );
 
-// Configuration problems are not retried on a timer; too many attempts stop the retries.
+// A link that already exists (an earlier answer was lost) counts as done.
+$meta[10] = array( '_oac_enquiry' => $data, '_oac_ghl_status' => 'failed', '_oac_ghl_attempts' => 1, '_oac_ghl_contact' => 'CON2', '_oac_ghl_record' => 'REC2' );
+$setup();
+GHL_API::$answers['POST /associations/relations'] = 'http_422';
+GHL_API::$errors['POST /associations/relations'] = 'Relation already exists';
+verify( 'sent' === Enquiries::send( 10 ) && '1' === $meta[10]['_oac_ghl_linked'], 'an existing link counts as sent' );
+GHL_API::$errors['POST /associations/relations'] = 'firstRecordId must be a valid record';
+$meta[10] = array( '_oac_enquiry' => $data, '_oac_ghl_status' => 'failed', '_oac_ghl_attempts' => 1, '_oac_ghl_contact' => 'CON2', '_oac_ghl_record' => 'REC2' );
+verify( 'http_422' === Enquiries::send( 10 ) && 'failed' === $meta[10]['_oac_ghl_status'], 'any other 422 is a failure' );
+
+// Every failure is tried again, configuration problems included, and the retries never stop.
 $events = array();
 Config::$location = '';
-verify( 'invalid' === Enquiries::send( 9 ) && array() === $events, 'no timer retry without a location' );
+verify( 'invalid' === Enquiries::send( 9 ) && 1 === count( $events ), 'retry scheduled even without a location' );
+verify( 'setup' === $meta[9]['_oac_ghl_error_step'], 'setup failures name the setup step' );
 Config::$location = 'LOC1';
-$meta[9]['_oac_ghl_attempts'] = 7;
+$events = array();
+$meta[9]['_oac_ghl_attempts'] = 30;
+$options = array(); // Fail at setup this time.
 $setup();
 GHL_API::$answers['POST /associations/'] = 'transport';
-verify( 'transport' === Enquiries::send( 9 ) && 'stopped' === $meta[9]['_oac_ghl_status'] && array() === $events, 'retries stop after eight attempts' );
+$r = Enquiries::send( 9 );
+verify( 'transport' === $r && 'failed' === $meta[9]['_oac_ghl_status'] && 1 === count( $events ), 'still retried after many attempts' );
+verify( $events[0][0] <= time() + 6 * 3600 && $events[0][0] >= time() + 6 * 3600 - 5, 'the delay stops growing at 6 hours' );
+verify( 'transport' === Enquiries::send( 9 ) && 1 === count( $events ), 'a waiting retry is not scheduled twice' );
 
 echo "PASS: $checks enquiry checks.\n";

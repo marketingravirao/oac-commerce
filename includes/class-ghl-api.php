@@ -122,8 +122,12 @@ final class GHL_API {
 		return self::request( $path, $version, $method, $body, true );
 	}
 
+	// HighLevel's own message for the last refused enquiry request, for WP Admin. Never holds the token.
+	public static $enquiry_error = '';
+
 	// Website enquiries (class-enquiries.php). Only that class constructs paths.
 	public static function enquiry_request( string $path, string $method, array $body = array() ) {
+		self::$enquiry_error = '';
 		if ( ! Config::enquiry_context() || ! in_array( $method, array( 'GET', 'POST' ), true )
 			|| 0 !== strpos( $path, '/' ) || false !== strpos( $path, '..' ) ) {
 			return 'blocked';
@@ -452,6 +456,18 @@ final class GHL_API {
 			&& 0 !== stripos( $transaction->paymentProviderConnectedAccount, 'rzp_test_' );
 	}
 
+	// A short, plain reason from an error body: its message (text or list), else the start of the body.
+	private static function error_detail( string $body, string $token ): string {
+		$data = json_decode( $body );
+		$message = is_object( $data ) ? ( $data->message ?? $data->error ?? '' ) : $body;
+		if ( is_array( $message ) ) {
+			$message = implode( '; ', array_filter( $message, 'is_string' ) );
+		}
+		$message = is_string( $message ) ? trim( wp_strip_all_tags( $message ) ) : '';
+		$message = '' === $token ? $message : str_replace( $token, '[token]', $message );
+		return substr( $message, 0, 300 );
+	}
+
 	private static function is_contact_not_found_response( string $path, int $status, $body ): bool {
 		if ( ! preg_match( '~^/contacts/[^/]+$~D', $path ) || ! in_array( $status, array( 400, 404 ), true )
 			|| ! is_string( $body ) ) {
@@ -519,6 +535,9 @@ final class GHL_API {
 
 		$status = (int) wp_remote_retrieve_response_code( $response );
 		if ( $processing && ! in_array( $status, array( 200, 201, 204 ), true ) ) {
+			if ( $enquiry ) {
+				self::$enquiry_error = self::error_detail( (string) wp_remote_retrieve_body( $response ), $token );
+			}
 			if ( self::is_contact_not_found_response( $path, $status, wp_remote_retrieve_body( $response ) ) ) {
 				return 'contact_not_found';
 			}

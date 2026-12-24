@@ -6,16 +6,21 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Website enquiries: the "Ask a question" forms on the home page and the course pages.
  *
- * Each submission is saved in WordPress first (post type oac_enquiry, under Enquiries in WP Admin),
- * then sent to HighLevel in the background as one record of the custom object "Enquiry". The
- * record is linked to a contact that holds only name, email and phone: the answers stay on the
- * record, never on the contact. An existing contact is reused as it is and never changed.
+ * Each submission is saved in WordPress first (post type oac_enquiry, shown under
+ * OAC Commerce → Enquiries), then sent to HighLevel in the background as one record of the
+ * custom object "Enquiry". The record is linked to a contact that holds only name, email and
+ * phone: the answers stay on the record, never on the contact. An existing contact is reused
+ * as it is and never changed.
  *
  * The Enquiry object, its fields and its link to contacts are set up once per location. The code
  * first looks for them in HighLevel and creates only what is missing, then saves what it found in
  * the option oac_enquiry_schema. That option is the flag: while it matches the location and
  * SCHEMA_VERSION, nothing is looked up or created again. A database lock stops two requests from
  * setting up at the same time.
+ *
+ * An enquiry that is not in HighLevel is sent again until it is: after 5, 10, 20 … minutes, then
+ * every 6 hours, with an hourly sweep as a safety net. Each step is saved, so a retry continues
+ * where the last attempt stopped.
  */
 final class Enquiries {
 	public const POST_TYPE = 'oac_enquiry';
@@ -27,9 +32,10 @@ final class Enquiries {
 	private const SCHEMA_VERSION = 1;
 	private const SEND_HOOK = 'oac_enquiry_send';
 	private const SWEEP_HOOK = 'oac_enquiry_sweep';
-	private const MAX_ATTEMPTS = 8;
+	private const MAX_DELAY = 6 * 3600;
 	private const RATE_LIMIT = 5; // Submissions per address in RATE_WINDOW.
 	private const RATE_WINDOW = 600;
+	private const LIST_LIMIT = 500;
 
 	// Fields of the Enquiry object besides its primary field, name. Keys are HighLevel field keys.
 	private const FIELDS = array(
@@ -59,62 +65,30 @@ final class Enquiries {
 		),
 	);
 
-	private const STATUS_LABELS = array(
-		'pending' => 'Waiting to send',
-		'sent'    => 'In HighLevel',
-		'failed'  => 'Not sent yet',
-		'stopped' => 'Not sent, retries stopped',
+	// The step each attempt reached, for the error shown in WP Admin.
+	private const STEPS = array(
+		'setup'   => 'Setting up the Enquiry object',
+		'contact' => 'Finding or creating the contact',
+		'record'  => 'Creating the Enquiry record',
+		'link'    => 'Linking the record to the contact',
 	);
 
 	public static function register(): void {
 		register_post_type( self::POST_TYPE, array(
-			'labels' => array(
-				'name'          => 'Enquiries',
-				'singular_name' => 'Enquiry',
-				'menu_name'     => 'Enquiries',
-				'all_items'     => 'All enquiries',
-				'edit_item'     => 'Enquiry',
-				'search_items'  => 'Search enquiries',
-				'not_found'     => 'No enquiries yet.',
-			),
-			'public'          => false,
-			'show_ui'         => true,
-			'show_in_menu'    => true,
-			'show_in_rest'    => false,
-			'menu_icon'       => 'dashicons-email-alt',
-			'menu_position'   => 26,
-			'supports'        => array( 'title' ),
-			'capability_type' => 'post',
-			'map_meta_cap'    => true,
-			'capabilities'    => array(
-				'create_posts'       => 'do_not_allow',
-				'edit_posts'         => 'manage_options',
-				'edit_others_posts'  => 'manage_options',
-				'edit_published_posts' => 'manage_options',
-				'delete_posts'       => 'manage_options',
-				'delete_others_posts' => 'manage_options',
-				'delete_published_posts' => 'manage_options',
-				'publish_posts'      => 'manage_options',
-				'read_private_posts' => 'manage_options',
-			),
-			'rewrite'   => false,
-			'query_var' => false,
+			'labels'       => array( 'name' => 'Enquiries', 'singular_name' => 'Enquiry' ),
+			'public'       => false,
+			'show_ui'      => false, // Shown by the OAC Commerce → Enquiries page.
+			'show_in_rest' => false,
+			'rewrite'      => false,
+			'query_var'    => false,
 		) );
 		add_action( 'admin_post_nopriv_' . self::ACTION, array( self::class, 'submit' ) );
 		add_action( 'admin_post_' . self::ACTION, array( self::class, 'submit' ) );
 		add_action( self::SEND_HOOK, array( self::class, 'send' ) );
 		add_action( self::SWEEP_HOOK, array( self::class, 'sweep' ) );
+		add_action( 'rest_api_init', array( self::class, 'routes' ) );
 		if ( ! wp_next_scheduled( self::SWEEP_HOOK ) ) {
 			wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', self::SWEEP_HOOK );
-		}
-		if ( is_admin() ) {
-			add_action( 'admin_post_oac_enquiry_setup', array( self::class, 'admin_setup' ) );
-			add_action( 'admin_post_oac_enquiry_retry', array( self::class, 'admin_retry' ) );
-			add_action( 'add_meta_boxes_' . self::POST_TYPE, array( self::class, 'meta_box' ) );
-			add_filter( 'manage_' . self::POST_TYPE . '_posts_columns', array( self::class, 'columns' ) );
-			add_action( 'manage_' . self::POST_TYPE . '_posts_custom_column', array( self::class, 'column' ), 10, 2 );
-			add_filter( 'post_row_actions', array( self::class, 'row_actions' ), 10, 2 );
-			add_action( 'admin_notices', array( self::class, 'notice' ) );
 		}
 	}
 
@@ -160,10 +134,7 @@ final class Enquiries {
 		update_post_meta( $id, '_oac_enquiry', $data );
 		update_post_meta( $id, '_oac_ghl_status', 'pending' );
 		update_post_meta( $id, '_oac_ghl_attempts', 0 );
-		wp_schedule_single_event( time(), self::SEND_HOOK, array( (int) $id ) );
-		if ( ! ( defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON ) && function_exists( 'spawn_cron' ) ) {
-			spawn_cron();
-		}
+		self::queue( (int) $id, 0 );
 		self::respond( 'sent', $back, $ajax );
 	}
 
@@ -343,13 +314,10 @@ final class Enquiries {
 		$have = array();
 		foreach ( (array) ( $existing->fields ?? array() ) as $field ) {
 			if ( is_string( $field->fieldKey ?? null ) ) {
-				$have[ $field->fieldKey ] = true;
+				$have[ substr( $field->fieldKey, strlen( self::OBJECT_KEY ) + 1 ) ] = true;
 			}
 		}
-		$missing = array_diff_key( self::FIELDS, array_flip( array_map(
-			static fn( $key ) => substr( $key, strlen( self::OBJECT_KEY ) + 1 ),
-			array_keys( $have )
-		) ) );
+		$missing = array_diff_key( self::FIELDS, $have );
 		if ( ! $missing ) {
 			return true;
 		}
@@ -425,7 +393,17 @@ final class Enquiries {
 
 	// ---------------------------------------------------------------- Sending
 
-	/** Send one enquiry. Each step is saved, so a retry continues where the last attempt stopped. */
+	/** Schedule a send in $delay seconds, unless one is already waiting. */
+	private static function queue( int $post_id, int $delay ): void {
+		if ( ! wp_next_scheduled( self::SEND_HOOK, array( $post_id ) ) ) {
+			wp_schedule_single_event( time() + $delay, self::SEND_HOOK, array( $post_id ) );
+		}
+		if ( 0 === $delay && ! ( defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON ) && function_exists( 'spawn_cron' ) ) {
+			spawn_cron();
+		}
+	}
+
+	/** Send one enquiry. Anything short of success is tried again later. */
 	public static function send( $post_id ): string {
 		$post_id = (int) $post_id;
 		if ( self::POST_TYPE !== get_post_type( $post_id ) ) {
@@ -443,38 +421,41 @@ final class Enquiries {
 			}
 			$attempts = (int) get_post_meta( $post_id, '_oac_ghl_attempts', true ) + 1;
 			update_post_meta( $post_id, '_oac_ghl_attempts', $attempts );
-			$result = self::deliver( $post_id );
+			update_post_meta( $post_id, '_oac_ghl_tried_at', time() );
+			$step = 'setup';
+			$result = self::deliver( $post_id, $step );
 			if ( 'sent' === $result ) {
 				update_post_meta( $post_id, '_oac_ghl_status', 'sent' );
-				delete_post_meta( $post_id, '_oac_ghl_error' );
+				foreach ( array( '_oac_ghl_error', '_oac_ghl_error_detail', '_oac_ghl_error_step' ) as $key ) {
+					delete_post_meta( $post_id, $key );
+				}
 				return 'sent';
 			}
+			update_post_meta( $post_id, '_oac_ghl_status', 'failed' );
 			update_post_meta( $post_id, '_oac_ghl_error', $result );
-			if ( $attempts >= self::MAX_ATTEMPTS || in_array( $result, array( 'blocked', 'invalid', 'credential' ), true ) ) {
-				// Configuration problems are not retried on a timer; "Send again" or the next setup check retries.
-				update_post_meta( $post_id, '_oac_ghl_status', $attempts >= self::MAX_ATTEMPTS ? 'stopped' : 'failed' );
-			} else {
-				update_post_meta( $post_id, '_oac_ghl_status', 'failed' );
-				// 5, 10, 20, 40 minutes … up to 6 hours.
-				wp_schedule_single_event( time() + min( 6 * HOUR_IN_SECONDS, 300 * 2 ** ( $attempts - 1 ) ), self::SEND_HOOK, array( $post_id ) );
-			}
+			update_post_meta( $post_id, '_oac_ghl_error_step', $step );
+			update_post_meta( $post_id, '_oac_ghl_error_detail', GHL_API::$enquiry_error );
+			// 5, 10, 20, 40 minutes … then every 6 hours, until it is in HighLevel.
+			self::queue( $post_id, (int) min( self::MAX_DELAY, 300 * 2 ** min( 10, $attempts - 1 ) ) );
 			return $result;
 		} finally {
 			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
 		}
 	}
 
-	private static function deliver( int $post_id ): string {
+	private static function deliver( int $post_id, string &$step ): string {
 		$data = get_post_meta( $post_id, '_oac_enquiry', true );
 		if ( ! is_array( $data ) || ! is_string( $data['email'] ?? null ) ) {
 			return 'invalid';
 		}
+		GHL_API::$enquiry_error = '';
 		$schema = self::schema();
 		if ( is_string( $schema ) ) {
 			return $schema;
 		}
 		$location = $schema['location'];
 
+		$step = 'contact';
 		$contact = get_post_meta( $post_id, '_oac_ghl_contact', true );
 		if ( ! is_string( $contact ) || '' === $contact ) {
 			$contact = self::contact( $location, $data );
@@ -484,6 +465,7 @@ final class Enquiries {
 			update_post_meta( $post_id, '_oac_ghl_contact', $contact );
 		}
 
+		$step = 'record';
 		$record = get_post_meta( $post_id, '_oac_ghl_record', true );
 		if ( ! is_string( $record ) || '' === $record ) {
 			$properties = array( 'name' => $data['name'] );
@@ -511,6 +493,7 @@ final class Enquiries {
 			update_post_meta( $post_id, '_oac_ghl_record', $record );
 		}
 
+		$step = 'link';
 		if ( '1' !== get_post_meta( $post_id, '_oac_ghl_linked', true ) ) {
 			$linked = GHL_API::enquiry_request( '/associations/relations', 'POST', array(
 				'locationId'     => $location,
@@ -518,8 +501,11 @@ final class Enquiries {
 				'firstRecordId'  => $record,
 				'secondRecordId' => $contact,
 			) );
-			if ( is_string( $linked ) ) {
-				if ( in_array( $linked, array( 'http_400', 'http_404' ), true ) ) {
+			// The link may exist from an earlier attempt whose answer was lost.
+			$exists = is_string( $linked ) && in_array( $linked, array( 'http_400', 'http_409', 'http_422' ), true )
+				&& preg_match( '/already\s+(exists|associated|linked)|duplicate/i', GHL_API::$enquiry_error );
+			if ( is_string( $linked ) && ! $exists ) {
+				if ( 'http_404' === $linked ) {
 					self::forget_schema();
 				}
 				return $linked;
@@ -558,152 +544,156 @@ final class Enquiries {
 		return self::id( $made->contact ?? $made );
 	}
 
-	/** Hourly safety net: send what is waiting and has no send scheduled. */
-	public static function sweep(): void {
-		$ids = get_posts( array(
+	/** IDs of enquiries not in HighLevel yet, newest first. */
+	private static function unsent( int $limit, bool $older = false ): array {
+		$query = array(
 			'post_type'      => self::POST_TYPE,
 			'post_status'    => 'any',
 			'fields'         => 'ids',
-			'posts_per_page' => 20,
-			'date_query'     => array( array( 'before' => '15 minutes ago', 'after' => '30 days ago' ) ),
-			'meta_query'     => array( array( 'key' => '_oac_ghl_status', 'value' => array( 'pending', 'failed' ), 'compare' => 'IN' ) ),
+			'posts_per_page' => $limit,
+			'meta_query'     => array( array( 'key' => '_oac_ghl_status', 'value' => 'sent', 'compare' => '!=' ) ),
 			'no_found_rows'  => true,
-		) );
-		foreach ( $ids as $id ) {
-			if ( ! wp_next_scheduled( self::SEND_HOOK, array( (int) $id ) ) ) {
+		);
+		if ( $older ) {
+			$query['date_query'] = array( array( 'before' => '15 minutes ago' ) );
+		}
+		return array_map( 'intval', get_posts( $query ) );
+	}
+
+	/** Hourly safety net: anything not in HighLevel and with no send waiting is sent now. */
+	public static function sweep(): void {
+		foreach ( self::unsent( 20, true ) as $id ) {
+			if ( ! wp_next_scheduled( self::SEND_HOOK, array( $id ) ) ) {
 				self::send( $id );
 			}
 		}
 	}
 
-	// ---------------------------------------------------------------- WP Admin
+	// ---------------------------------------------------------------- WP Admin (REST for the React page)
 
-	public static function admin_setup(): void {
-		if ( ! current_user_can( 'manage_options' ) ) {
-			wp_die( 'Access denied.', '', array( 'response' => 403 ) );
+	public static function routes(): void {
+		$routes = array(
+			'enquiries'       => array( 'GET', 'list' ),
+			'enquiries/retry' => array( 'POST', 'retry' ),
+			'enquiries/setup' => array( 'POST', 'setup' ),
+		);
+		foreach ( $routes as $path => [ $method, $callback ] ) {
+			register_rest_route( Rest::NS, '/' . $path, array(
+				'methods'             => $method,
+				'permission_callback' => array( Rest::class, 'permission' ),
+				'callback'            => array( self::class, 'rest_' . $callback ),
+			) );
 		}
-		check_admin_referer( 'oac_enquiry_setup' );
-		$result = self::schema( true );
-		set_transient( 'oac_enquiry_notice_' . get_current_user_id(), is_array( $result ) ? 'setup_ok' : 'setup_' . $result, 60 );
-		wp_safe_redirect( admin_url( 'edit.php?post_type=' . self::POST_TYPE ) );
-		exit;
 	}
 
-	public static function admin_retry(): void {
-		$id = (int) ( $_GET['post'] ?? 0 );
-		if ( ! current_user_can( 'manage_options' ) ) {
-			wp_die( 'Access denied.', '', array( 'response' => 403 ) );
-		}
-		check_admin_referer( 'oac_enquiry_retry_' . $id );
-		if ( self::POST_TYPE === get_post_type( $id ) && 'sent' !== get_post_meta( $id, '_oac_ghl_status', true ) ) {
-			update_post_meta( $id, '_oac_ghl_attempts', 0 );
-			$result = self::send( $id );
-			set_transient( 'oac_enquiry_notice_' . get_current_user_id(), 'sent' === $result ? 'retry_ok' : 'retry_' . $result, 60 );
-		}
-		wp_safe_redirect( wp_get_referer() ?: admin_url( 'edit.php?post_type=' . self::POST_TYPE ) );
-		exit;
+	private static function rest_error( string $code, string $message, int $status ) {
+		return new \WP_Error( 'oac_' . $code, $message, array( 'status' => $status ) );
 	}
 
-	public static function notice(): void {
-		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
-		if ( ! $screen || self::POST_TYPE !== $screen->post_type || ! current_user_can( 'manage_options' ) ) {
-			return;
-		}
-		$key = 'oac_enquiry_notice_' . get_current_user_id();
-		$flash = get_transient( $key );
-		if ( is_string( $flash ) ) {
-			delete_transient( $key );
-			$ok = in_array( $flash, array( 'setup_ok', 'retry_ok' ), true );
-			$text = array( 'setup_ok' => 'The Enquiry object is ready in HighLevel.', 'retry_ok' => 'The enquiry was sent to HighLevel.' )[ $flash ]
-				?? 'HighLevel did not accept the request: ' . self::error_text( preg_replace( '/^(setup|retry)_/', '', $flash ) );
-			printf( '<div class="notice notice-%s is-dismissible"><p>%s</p></div>', $ok ? 'success' : 'error', esc_html( $text ) );
-		}
-		if ( 'edit' !== $screen->base ) {
-			return;
-		}
+	public static function rest_list(): array {
 		$location = Config::ids()['location_id'];
 		$saved = '' === $location ? null : self::saved_schema( $location );
-		$button = sprintf(
-			'<a class="button" href="%s">%s</a>',
-			esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=oac_enquiry_setup' ), 'oac_enquiry_setup' ) ),
-			$saved ? 'Check HighLevel again' : 'Set up the Enquiry object in HighLevel'
+		$posts = get_posts( array(
+			'post_type'      => self::POST_TYPE,
+			'post_status'    => 'any',
+			'posts_per_page' => self::LIST_LIMIT,
+			'orderby'        => 'date',
+			'order'          => 'DESC',
+			'no_found_rows'  => true,
+		) );
+		$rows = array_map( array( self::class, 'row' ), $posts );
+		return array(
+			'revision' => Operations::revision(),
+			'status'   => Operations::diagnostics( Catalogue::read() ),
+			'setup'    => array(
+				'ready'    => null !== $saved,
+				'at'       => $saved['at'] ?? null,
+				'location' => '' !== $location,
+				'object'   => self::OBJECT_KEY,
+			),
+			'rows'     => $rows,
+			'limited'  => count( $rows ) >= self::LIST_LIMIT,
 		);
-		$text = $saved
-			? sprintf( 'Enquiries go to the HighLevel custom object "Enquiry" (set up %s).', esc_html( wp_date( get_option( 'date_format' ), (int) $saved['at'] ) ) )
-			: 'The Enquiry object is not set up yet. It is created with the first enquiry, or now with this button. Enquiries are kept here meanwhile.';
-		printf( '<div class="notice notice-%s"><p>%s %s</p></div>', $saved ? 'info' : 'warning', $text, $button ); // phpcs:ignore WordPress.Security.EscapeOutput -- built from escaped parts above.
+	}
+
+	private static function row( $post ): array {
+		$id = (int) $post->ID;
+		$data = get_post_meta( $id, '_oac_enquiry', true );
+		$data = is_array( $data ) ? $data : array();
+		$status = (string) get_post_meta( $id, '_oac_ghl_status', true );
+		$sent = 'sent' === $status;
+		$error = $sent ? '' : (string) get_post_meta( $id, '_oac_ghl_error', true );
+		$step = (string) get_post_meta( $id, '_oac_ghl_error_step', true );
+		$next = $sent ? false : wp_next_scheduled( self::SEND_HOOK, array( $id ) );
+		return array(
+			'id'       => $id,
+			'received' => (int) get_post_time( 'U', true, $post ),
+			'fields'   => array_intersect_key( $data, array( 'name' => 1 ) + self::FIELDS ),
+			'sent'     => $sent,
+			'state'    => $sent ? 'sent' : ( '' === $error ? 'waiting' : 'failed' ),
+			'attempts' => (int) get_post_meta( $id, '_oac_ghl_attempts', true ),
+			'triedAt'  => (int) get_post_meta( $id, '_oac_ghl_tried_at', true ) ?: null,
+			'nextAt'   => $next ?: null,
+			'error'    => '' === $error ? null : array(
+				'step'    => self::STEPS[ $step ] ?? '',
+				'message' => self::error_text( $error ),
+				'detail'  => (string) get_post_meta( $id, '_oac_ghl_error_detail', true ),
+			),
+			'record'   => (string) get_post_meta( $id, '_oac_ghl_record', true ) ?: null,
+			'contact'  => (string) get_post_meta( $id, '_oac_ghl_contact', true ) ?: null,
+		);
+	}
+
+	/** Send one enquiry now (body id), or queue every enquiry not in HighLevel yet. */
+	public static function rest_retry( $request ) {
+		$body = $request->get_json_params();
+		$id = is_array( $body ) ? ( $body['id'] ?? null ) : null;
+		if ( null === $id ) {
+			$ids = self::unsent( 100 );
+			foreach ( $ids as $one ) {
+				wp_clear_scheduled_hook( self::SEND_HOOK, array( $one ) );
+				self::queue( $one, 0 );
+			}
+			return array( 'result' => 'queued', 'count' => count( $ids ) );
+		}
+		if ( ! is_int( $id ) || self::POST_TYPE !== get_post_type( $id ) ) {
+			return self::rest_error( 'invalid', 'This enquiry no longer exists.', 404 );
+		}
+		wp_clear_scheduled_hook( self::SEND_HOOK, array( $id ) );
+		$result = self::send( $id );
+		if ( 'sent' === $result ) {
+			return array( 'result' => 'sent' );
+		}
+		$detail = GHL_API::$enquiry_error;
+		return self::rest_error( 'not_sent', 'Not sent: ' . self::error_text( $result ) . ( '' === $detail ? '' : ' HighLevel says: ' . $detail ) . ' It will be tried again automatically.', 502 );
+	}
+
+	public static function rest_setup() {
+		$result = self::schema( true );
+		if ( is_array( $result ) ) {
+			return array( 'result' => 'ready' );
+		}
+		$detail = GHL_API::$enquiry_error;
+		return self::rest_error( 'setup', 'Setup failed: ' . self::error_text( $result ) . ( '' === $detail ? '' : ' HighLevel says: ' . $detail ), 502 );
 	}
 
 	private static function error_text( string $code ): string {
 		if ( preg_match( '/^http_(\d+)$/D', $code, $match ) ) {
-			return in_array( $match[1], array( '401', '403' ), true )
-				? 'access denied (' . $match[1] . '). Give the private integration the Objects, Custom Fields, Associations and Contacts scopes.'
-				: 'error ' . $match[1] . '.';
+			$texts = array(
+				'400' => 'HighLevel refused the request as invalid (400).',
+				'401' => 'HighLevel refused the token (401). Check OAC_GHL_TOKEN.',
+				'403' => 'Access denied (403). Give the private integration the Objects, Custom Fields, Associations and Contacts scopes.',
+				'404' => 'HighLevel could not find something it needs (404). The setup is checked again on the next try.',
+				'422' => 'HighLevel could not accept the data (422).',
+				'429' => 'HighLevel rate limit reached (429).',
+			);
+			return $texts[ $match[1] ] ?? ( (int) $match[1] >= 500 ? 'HighLevel is temporarily unavailable (' . $match[1] . ').' : 'HighLevel error ' . $match[1] . '.' );
 		}
 		return array(
-			'blocked'    => 'this site cannot reach HighLevel here (it needs HTTPS in a production or staging environment).',
-			'invalid'    => 'save the location ID under OAC Commerce → Settings first.',
-			'credential' => 'the server credential OAC_GHL_TOKEN is missing or invalid.',
-			'conflict'   => 'another setup is running. Try again in a minute.',
+			'blocked'    => 'This site cannot reach HighLevel here (it needs HTTPS in a production or staging environment).',
+			'invalid'    => 'Save the location ID under OAC Commerce → Settings.',
+			'credential' => 'The server credential OAC_GHL_TOKEN is missing or invalid.',
+			'conflict'   => 'Another send or setup was running. It is tried again shortly.',
 		)[ $code ] ?? Operations::message( $code );
-	}
-
-	public static function columns( array $columns ): array {
-		return array(
-			'cb'           => $columns['cb'] ?? '',
-			'title'        => 'From',
-			'oac_course'   => 'Course',
-			'oac_question' => 'Question',
-			'oac_ghl'      => 'HighLevel',
-			'date'         => 'Received',
-		);
-	}
-
-	public static function column( string $column, int $post_id ): void {
-		$data = get_post_meta( $post_id, '_oac_enquiry', true );
-		$data = is_array( $data ) ? $data : array();
-		if ( 'oac_course' === $column ) {
-			echo esc_html( $data['course'] ?? '' );
-		} elseif ( 'oac_question' === $column ) {
-			echo esc_html( wp_trim_words( $data['question'] ?? '', 14 ) );
-		} elseif ( 'oac_ghl' === $column ) {
-			echo esc_html( self::status_text( $post_id ) );
-		}
-	}
-
-	private static function status_text( int $post_id ): string {
-		$status = (string) get_post_meta( $post_id, '_oac_ghl_status', true );
-		$text = self::STATUS_LABELS[ $status ] ?? 'Unknown';
-		$error = (string) get_post_meta( $post_id, '_oac_ghl_error', true );
-		return 'sent' !== $status && '' !== $error ? $text . ': ' . self::error_text( $error ) : $text;
-	}
-
-	public static function row_actions( array $actions, $post ): array {
-		if ( self::POST_TYPE !== $post->post_type ) {
-			return $actions;
-		}
-		unset( $actions['inline hide-if-no-js'] );
-		if ( 'sent' !== get_post_meta( $post->ID, '_oac_ghl_status', true ) ) {
-			$url = wp_nonce_url( admin_url( 'admin-post.php?action=oac_enquiry_retry&post=' . $post->ID ), 'oac_enquiry_retry_' . $post->ID );
-			$actions['oac_retry'] = '<a href="' . esc_url( $url ) . '">Send to HighLevel now</a>';
-		}
-		return $actions;
-	}
-
-	public static function meta_box(): void {
-		remove_meta_box( 'submitdiv', self::POST_TYPE, 'side' );
-		add_meta_box( 'oac-enquiry', 'Enquiry', array( self::class, 'render_box' ), self::POST_TYPE, 'normal', 'high' );
-	}
-
-	public static function render_box( $post ): void {
-		$data = get_post_meta( $post->ID, '_oac_enquiry', true );
-		$data = is_array( $data ) ? $data : array();
-		$rows = array( 'name' => 'Name' ) + array_map( static fn( $field ) => $field[0], array_diff_key( self::FIELDS, array( 'wp_id' => 1, 'submitted_at' => 1 ) ) );
-		echo '<table class="widefat striped"><tbody>';
-		foreach ( $rows as $key => $label ) {
-			printf( '<tr><th scope="row" style="width:12em">%s</th><td>%s</td></tr>', esc_html( $label ), nl2br( esc_html( (string) ( $data[ $key ] ?? '' ) ) ) );
-		}
-		printf( '<tr><th scope="row">HighLevel</th><td>%s</td></tr>', esc_html( self::status_text( $post->ID ) ) );
-		echo '</tbody></table>';
 	}
 }
