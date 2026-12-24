@@ -275,7 +275,7 @@ $by_key = static function ( $key ) {
 };
 $single = $by_key( '12345678901' );
 $one = Sessions::read( $single );
-verify( 'draft' === $one['status'], 'imported as draft' );
+verify( 'scheduled' === $one['status'], 'imported as published' );
 verify( 'Monthly questions and answers' === $one['title'] && '19:00' === $one['time'] && 'Asia/Kolkata' === $one['timezone'] && 90 === $one['duration'], 'Zoom values mapped (13:30Z = 19:00 IST)' );
 verify( '123 4567 8901' === $one['meeting_id'] && 'jyotish' === $one['passcode'], 'meeting ID formatted, passcode kept' );
 verify( false === strpos( json_encode( $posts[ $single ]['meta'] ), 'jyotish' ) && false === strpos( json_encode( $posts[ $single ]['meta'] ), 'pwd=abc' ), 'joining details encrypted in the database' );
@@ -284,7 +284,7 @@ verify( $occ && '18:00' === Sessions::read( $occ )['time'] && 'Europe/London' ==
 $z = Sessions::zoom( $occ );
 verify( 'Weekly' === $z['recurrence'] && '98765432100' === $z['series'] && '1002' === $z['occurrence_id'], 'series facts kept' );
 $cal = Sessions::calendar();
-verify( array() === $cal, 'drafts are not on the website' );
+verify( 4 === count( $cal ) && ! str_contains( json_encode( $cal ), 'zoom.us' ) && ! str_contains( json_encode( $cal ), 'jyotish' ), 'imported sessions on the website, joining details still hidden' );
 
 // ---------------------------------------------------------------- Idempotency
 $before = json_encode( $posts );

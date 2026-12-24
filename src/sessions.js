@@ -729,7 +729,7 @@ export default function Sessions({ data, run, busy }) {
 	const o = data.options;
 	const now = Date.now();
 	const rows = data.rows.map((r) => ({ ...r, start: r.start * 1000, end: r.end * 1000 }));
-	const [view, setView] = useState('upcoming');
+	const [view, setView] = useState('all');
 	const [day, setDay] = useState(null);
 	const [editing, edit] = useState(null);
 	const [removing, remove] = useState(null);

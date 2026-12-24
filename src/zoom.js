@@ -233,7 +233,7 @@ export default function ZoomSettings({ request }) {
 						</div>
 						<small>
 							“Test connection” signs in to Zoom and checks the three permissions. “Sync now” reads every
-							upcoming meeting and updates Live Sessions; new meetings arrive as drafts.
+							upcoming meeting and updates Live Sessions; new meetings are published straight away.
 						</small>
 					</Card>
 					<Card title="Webhook" icon={Webhook}>
@@ -298,7 +298,7 @@ export default function ZoomSettings({ request }) {
 					</li>
 					<li>
 						Back here, press <b>Test connection</b>, then <b>Sync now</b>. Your upcoming meetings appear in
-						<b> OAC Commerce → Live Sessions</b> as drafts: add the course and description, then publish.
+						<b> OAC Commerce → Live Sessions</b>, already published: add the course and description to each.
 					</li>
 				</ol>
 			</Card>

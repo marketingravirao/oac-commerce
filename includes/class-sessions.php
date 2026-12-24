@@ -304,7 +304,7 @@ final class Sessions {
 		$template = array_intersect_key( $template, array_flip( self::WP_FIELDS ) );
 		return $template + array(
 			'kind' => 'class', 'audience' => 'everyone', 'course' => 0, 'language' => 'English', 'host' => 'Dr. Ravi Rao',
-			'description' => '', 'link_mode' => 'before', 'status' => 'draft',
+			'description' => '', 'link_mode' => 'before', 'status' => 'scheduled',
 		);
 	}
 
@@ -369,7 +369,7 @@ final class Sessions {
 			}
 		}
 		if ( 'deleted' === ( $zoom['state'] ?? '' ) ) {
-			$session['status'] = $zoom['prior_status'] ?? 'draft'; // Back in Zoom: back as it was.
+			$session['status'] = $zoom['prior_status'] ?? 'scheduled'; // Back in Zoom: back as it was.
 			unset( $zoom['prior_status'], $zoom['deleted_at'] );
 		}
 		$zoom = array_merge( $zoom, $info, array( 'key' => $key, 'zoom' => $values, 'state' => 'synced', 'error' => '' ) );
