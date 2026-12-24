@@ -115,8 +115,10 @@ final class Cart {
 		$invalid = array( 'status' => 400, 'error' => 'Invalid cart request.' );
 		if ( ! in_array( $op, array( 'read', 'summary', 'add', 'remove', 'accept', 'checkout' ), true )
 			|| array_diff( array_keys( $input ), array( 'action', 'op', 'key', 'revision', 'email', 'code' ) )
-			|| ! is_string( $key ) || ( in_array( $op, array( 'add', 'remove' ), true )
-				? ! preg_match( '/^[a-z][a-z0-9_-]{0,63}$/D', $key ) : '' !== $key ) ) {
+			|| ! is_string( $key ) || ( 'add' === $op
+				// add takes one key or, for the Complete Path, up to 20 comma-separated keys in one request.
+				? ! preg_match( '/^[a-z][a-z0-9_-]{0,63}(,[a-z][a-z0-9_-]{0,63}){0,19}$/D', $key )
+				: ( 'remove' === $op ? ! preg_match( '/^[a-z][a-z0-9_-]{0,63}$/D', $key ) : '' !== $key ) ) ) {
 			return $invalid;
 		}
 		if ( 'checkout' === $op && ( ! is_user_logged_in() || ! Account::customer( wp_get_current_user() ) ) ) {
@@ -181,11 +183,14 @@ final class Cart {
 			}
 			$before = $items;
 			if ( 'add' === $op ) {
-				if ( ! isset( $courses[ $key ] ) ) {
+				$keys = array_unique( explode( ',', $key ) );
+				if ( array_diff( $keys, array_keys( $courses ) ) ) {
 					return $invalid;
 				}
-				// A repeated add must never acknowledge a changed price.
-				$items[ $key ] = $items[ $key ] ?? $courses[ $key ]['amount_minor'];
+				foreach ( $keys as $course ) {
+					// A repeated add must never acknowledge a changed price.
+					$items[ $course ] = $items[ $course ] ?? $courses[ $course ]['amount_minor'];
+				}
 			} elseif ( 'remove' === $op ) {
 				unset( $items[ $key ] );
 			} elseif ( 'accept' === $op ) {

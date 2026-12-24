@@ -30,6 +30,19 @@ namespace {
 	$theme = dirname( __DIR__, 2 ) . '/oac-theme/';
 	require $theme . 'inc/setup.php';
 	require $theme . 'inc/courses.php';
+	// The Our Courses page (archive-course.php) also uses the Complete Path helpers.
+	defined( 'OBJECT' ) || define( 'OBJECT', 'OBJECT' );
+	function get_page_by_path( $slug ) {
+		$id = array_search( $slug, array( 42 => 'master-of-astrology', 43 => 'predictive-astrologer', 44 => 'professional-astrologer', 45 => 'guru-of-astrology' ), true );
+		return $id ? (object) array( 'ID' => $id ) : null;
+	}
+	function get_theme_file_uri( $path ) { return '/theme' . $path; }
+	function_exists( 'get_option' ) || eval( 'function get_option( $key, $default = false ) { return $default; }' );
+	function_exists( 'get_post_type' ) || eval( 'function get_post_type( $id ) { return "course"; }' );
+	function_exists( 'get_post_status' ) || eval( 'function get_post_status( $id ) { return "publish"; }' );
+	function_exists( 'absint' ) || eval( 'function absint( $v ) { return abs( (int) $v ); }' );
+	function_exists( 'get_post_field' ) || eval( 'function get_post_field( $field, $id ) { return ""; }' );
+	require $theme . 'inc/complete-path.php';
 	$products[0]['availableInStore'] = true;
 	$products[0]['name'] = 'Master of Astrology';
 	$amount = 15499;

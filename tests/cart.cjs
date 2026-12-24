@@ -87,7 +87,10 @@ const assert = require('node:assert/strict');
 			window.fetch = async (_, args) => {
 				const { op, key } = Object.fromEntries(args.body);
 				if (op !== 'read' && args.headers['X-OAC-CSRF'] !== 'fixture') throw Error();
-				if (op === 'add') items[key] = courses[key].amount_minor;
+				if (op === 'add') {
+					window.addRequests = (window.addRequests || 0) + 1;
+					for (const k of key.split(',')) items[k] = courses[k].amount_minor;
+				}
 				if (op === 'remove') delete items[key];
 				return {
 					ok: true,
@@ -116,6 +119,17 @@ const assert = require('node:assert/strict');
 		await page.click('[aria-label="Remove Predictive"]');
 		await wait('Your cart is empty');
 		console.log('PASS: mobile cart flow');
+		// Complete Path: ?oac_post with several courses adds them all in a single request.
+		await page.evaluate(() => {
+			window.addRequests = 0;
+			history.replaceState(null, '', '/cart/?oac_post=42,43');
+		});
+		await page.addScriptTag({ path: 'assets/cart.js' });
+		await page.waitForFunction(() => document.querySelector('[aria-label="Remove Master"]') && document.querySelector('[aria-label="Remove Predictive"]'));
+		await wait('25,498.00');
+		assert.equal(await page.evaluate(() => window.addRequests), 1);
+		assert(!page.url().includes('oac_post'));
+		console.log('PASS: Complete Path adds every course in one request');
 	} finally {
 		await browser.close();
 	}

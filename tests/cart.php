@@ -65,6 +65,17 @@ verify( 409 === cart_call( $empty, 'add', 'guru' )['status'], 'stale tab' );
 verify( $one['items'] === cart_call( $one, 'add', 'master' )['items'], 'quantity one' );
 $two = cart_call( $one, 'add', 'predictive' );
 verify( 2499901 === $two['total_minor'] && $two['items'] === Cart::handle( $read )['items'], 'multi and persistent' );
+// Complete Path: several courses in one add.
+foreach ( array( 'guru,unknown', 'guru,', ',guru', 'guru,,master', 'Guru', 'guru master', str_repeat( 'guru,', 20 ) . 'guru' ) as $bad ) {
+	verify( 400 === cart_call( $two, 'add', $bad )['status'], 'batch add rejects ' . $bad );
+}
+verify( $two['items'] === Cart::handle( $read )['items'], 'rejected batch adds nothing' );
+verify( 400 === cart_call( $two, 'remove', 'master,predictive' )['status'], 'remove takes one key' );
+$batch = cart_call( $two, 'add', 'guru,master,professional,guru' );
+verify( array( 'master', 'predictive', 'guru', 'professional' ) === array_keys( $batch['items'] )
+	&& $two['items']['master'] === $batch['items']['master'] && $batch['items'] === Cart::handle( $read )['items'], 'batch add: all courses, once, existing prices kept' );
+$two = cart_call( cart_call( $batch, 'remove', 'guru' ), 'remove', 'professional' );
+verify( array( 'master', 'predictive' ) === array_keys( $two['items'] ), 'batch removed again' );
 $cookie = $_COOKIE;
 $_COOKIE = array();
 verify( ! Cart::handle( $read )['items'] && 403 === cart_call( $two, 'remove', 'master' )['status'], 'session isolation' );

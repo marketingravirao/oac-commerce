@@ -312,7 +312,8 @@
 			busy = false;
 			roots.forEach((r) => r.removeAttribute('aria-busy'));
 			if (pendingPostAdds.length) {
-				update('add', pendingPostAdds.shift());
+				// All courses from ?oac_post in one request: one cart save and one eligibility check.
+				update('add', pendingPostAdds.splice(0).join(','));
 				return;
 			}
 			if (focusRoot) {
