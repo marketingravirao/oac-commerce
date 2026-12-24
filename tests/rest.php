@@ -75,7 +75,7 @@ $previous = $options;
 call_user_func( $hooks['admin_menu'] );
 Rest::register();
 verify( $previous === $options && 4 === count( Mappings::all() ), 'upgrade preserves existing options' );
-verify( array( 'Overview', 'Courses', 'Settings', 'Enquiries', 'Diagnostics' ) === array_values( $submenus ), 'real pages only' );
+verify( array( 'Overview', 'Courses', 'Settings', 'Enquiries', 'Live Sessions', 'Diagnostics' ) === array_values( $submenus ), 'real pages only' );
 Admin::enqueue( 'dashboard' );
 verify( empty( $scripts ) && empty( $styles ), 'no other screens' );
 Admin::enqueue( 'screen_oac-dashboard' );

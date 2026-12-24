@@ -9,6 +9,7 @@ final class Admin {
 		'oac-courses'   => 'Courses',
 		'oac-settings'  => 'Settings',
 		'oac-enquiries' => 'Enquiries',
+		'oac-sessions'  => 'Live Sessions',
 		'oac-diagnostics' => 'Diagnostics',
 	);
 	private static $screens = array();

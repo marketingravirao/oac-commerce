@@ -6,6 +6,7 @@ import { __ } from '@wordpress/i18n';
 import apiFetch from '@wordpress/api-fetch';
 import Courses from './courses';
 import Enquiries from './enquiries';
+import Sessions from './sessions';
 import './generated.css';
 import './index.css';
 import { Card, Button, Badge } from './ui';
@@ -33,7 +34,9 @@ const routes = {
 	diagnostics: 'diagnostics',
 	settings: 'settings',
 	enquiries: 'enquiries',
+	sessions: 'sessions',
 };
+const titles = { dashboard: 'Overview', sessions: 'Live Sessions' };
 const date = (ts) => {
 	const value = Number(ts);
 	const parsed = new Date(value * 1000);
@@ -553,7 +556,7 @@ export function App({ page }) {
 			return true;
 		} catch (e) {
 			if (saved || e?.code === 'oac_conflict') setData(null);
-			else if (path === 'catalogue/refresh' || path === 'connection' || path.endsWith('/repair-tags') || path.startsWith('enquiries/')) {
+			else if (path === 'catalogue/refresh' || path === 'connection' || path.endsWith('/repair-tags') || path.startsWith('enquiries/') || path.startsWith('sessions')) {
 				try {
 					await read();
 				} catch {
@@ -581,7 +584,7 @@ export function App({ page }) {
 			<header className="line spread">
 				<div>
 					<small>OAC Commerce</small>
-					<h1>{page === 'dashboard' ? 'Overview' : page[0].toUpperCase() + page.slice(1)}</h1>
+					<h1>{titles[page] || page[0].toUpperCase() + page.slice(1)}</h1>
 				</div>
 				{data && (
 					<Badge>
@@ -603,6 +606,8 @@ export function App({ page }) {
 			{data &&
 				(page === 'courses' ? (
 					<Courses {...{ data, run, busy, request, alert }} />
+				) : page === 'sessions' ? (
+					<Sessions {...{ data, run, busy }} />
 				) : page === 'enquiries' ? (
 					<Enquiries {...{ data, run, busy }} />
 				) : page === 'settings' ? (

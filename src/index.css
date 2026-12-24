@@ -471,3 +471,54 @@
 	#oac-admin .diagnostic-toolbar > * { max-width: 100%; }
 	#oac-admin .diagnostic-event-toolbar select { flex-basis: 100%; width: 100%; }
 }
+
+/* Live Sessions (src/sessions.js) */
+#oac-admin .oac-sessions > .line:first-child p { margin: 0; max-width: 760px; }
+#oac-admin .oac-sessions > .line:first-child strong { color: var(--ink); }
+#oac-admin .oac-sessions-grid { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 18px; align-items: start; margin-top: 18px; }
+#oac-admin .oac-sessions-grid .gridbox { margin-top: 0; }
+#oac-admin .oac-sessions-grid > .cardBox > small { margin-top: 10px; }
+#oac-admin .oac-sessions .components-datetime__date { min-width: 0; }
+#oac-admin .oac-day-actions { margin-top: 14px; }
+#oac-admin .oac-howto { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--edge); }
+#oac-admin .oac-howto h3, #oac-admin .oac-form-section h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 14px; font-weight: 620; color: var(--ink); }
+#oac-admin .oac-howto ol { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+#oac-admin .oac-howto li + li { margin-top: 6px; }
+#oac-admin .oac-cell-wrap { white-space: normal; min-width: 220px; max-width: 360px; }
+#oac-admin td strong { display: block; color: var(--ink); font-weight: 600; }
+#oac-admin .empty { display: grid; justify-items: center; gap: 10px; }
+#oac-admin .empty p { margin: 0; max-width: 360px; }
+#oac-admin .empty > svg.lucide { width: 28px; height: 28px; color: var(--muted); }
+#oac-admin .btn svg.lucide { flex: none; }
+/* The session form in the side sheet */
+#oac-admin .sheet:has(.oac-form-section) { width: min(620px, 100vw); }
+#oac-admin .oac-form-lead { margin: -14px 0 20px; }
+#oac-admin .oac-form-section { padding: 22px 0; border-top: 1px solid var(--edge); }
+#oac-admin .oac-form-section h3 { font-size: 15px; margin-bottom: 4px; }
+#oac-admin .oac-form-section h3 svg.lucide { color: var(--accent); }
+#oac-admin .oac-form-intro { margin: 0 0 16px; font-size: 13px; }
+#oac-admin .oac-form-stack { display: grid; gap: 18px; }
+#oac-admin .oac-form-stack .components-base-control__field { margin-bottom: 0; }
+#oac-admin .oac-form-stack .components-base-control__help { margin-top: 6px; margin-bottom: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+#oac-admin .oac-form-stack :is(input[type='text'], input[type='url'], input[type='time'], textarea, select) { width: 100%; }
+#oac-admin .oac-form-stack textarea { min-height: 110px; padding: 8px 12px; border: 1px solid #d4dbe6; border-radius: 8px; font: 13px/1.5 system-ui; }
+#oac-admin .oac-form-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 14px; align-items: start; }
+#oac-admin .oac-label { display: block; margin-bottom: 8px; font-size: 11px; font-weight: 500; text-transform: uppercase; line-height: 1.4; }
+#oac-admin .oac-date { padding: 14px; border: 1px solid var(--edge); border-radius: 10px; }
+#oac-admin .oac-date small { margin-top: 8px; }
+#oac-admin .oac-field-error { margin: 6px 0 0; color: #a31f31; font-size: 12px; font-weight: 500; }
+#oac-admin .oac-preview { display: flex; gap: 10px; padding: 12px 14px; background: #f5f4ff; border: 1px solid #dcdafc; border-radius: 10px; }
+#oac-admin .oac-preview > svg.lucide { flex: none; margin-top: 2px; color: var(--accent); }
+#oac-admin .oac-preview strong { display: block; color: var(--ink); font-weight: 600; }
+#oac-admin .oac-preview small { margin-top: 4px; }
+#oac-admin .oac-preview .oac-warn { color: #8a5a00; font-weight: 600; }
+#oac-admin .sheet .oac-actions { position: sticky; bottom: -32px; margin: 0 -32px -32px; padding: 16px 32px 24px; background: white; }
+#oac-admin .sheet form .components-notice { margin: 0 0 16px; }
+@media (max-width: 1100px) {
+	#oac-admin .oac-sessions-grid { grid-template-columns: minmax(0, 1fr); }
+	#oac-admin .oac-sessions-grid > .cardBox { max-width: 420px; }
+}
+@media (max-width: 600px) {
+	#oac-admin .oac-form-pair { grid-template-columns: minmax(0, 1fr); }
+	#oac-admin .sheet .oac-actions { margin: 0 -20px -20px; padding: 14px 20px 20px; }
+}
