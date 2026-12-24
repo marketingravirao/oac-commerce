@@ -21,6 +21,7 @@ namespace {
 	function get_post_meta( $id, $key, $single ) { return array( 42 => 'master-of-astrology', 43 => 'predictive-astrologer', 44 => 'professional-astrologer', 45 => 'guru-of-astrology' )[ $id ] ?? ''; }
 	function get_header() {}
 	function get_footer() {}
+	function get_template_part() {}
 	function get_the_title( $id ) { return oac_course_data( $id )['name']; }
 	function get_permalink( $id ) { return '/courses/test/'; }
 	function get_post_type_archive_link( $type ) { return '/our-courses/'; }

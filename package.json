@@ -1,7 +1,7 @@
 {
   "name": "oac-commerce",
   "private": true,
-  "version": "1.0.11",
+  "version": "1.0.12",
   "scripts": {
     "start": "tailwindcss -i src/utilities.css -o src/generated.css && wp-scripts start",
     "build": "tailwindcss -i src/utilities.css -o src/generated.css --minify && wp-scripts build && node scripts/check-assets.cjs",

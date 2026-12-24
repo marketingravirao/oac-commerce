@@ -51,6 +51,7 @@ final class Request {
 	private $p; public function __construct( $p ) { $this->p = $p; }
 	public function get_param( $k ) { return $this->p[ $k ] ?? null; }
 }
+require dirname( __DIR__ ) . '/includes/class-crypto.php';
 require dirname( __DIR__ ) . '/includes/class-sessions.php';
 
 $good = array(

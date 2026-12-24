@@ -2,6 +2,7 @@
 /** @jsx createElement */
 import { createElement, useMemo, useState } from '@wordpress/element';
 import {
+	CheckboxControl,
 	DatePicker,
 	Notice,
 	SelectControl,
@@ -24,6 +25,7 @@ import {
 	ExternalLink,
 	Info,
 	Plus,
+	RefreshCw,
 	Video,
 } from 'lucide-react';
 import { Badge, Button, Card, Menu, Modal } from './ui';
@@ -92,6 +94,209 @@ function nextMonth(date) {
 
 const statusTone = { scheduled: { good: true }, cancelled: { warn: true }, draft: {} };
 
+// ---------------------------------------------------------------- Zoom synchronisation
+
+const zoomLabels = {
+	title: 'Title',
+	date: 'Date',
+	time: 'Start time',
+	timezone: 'Time zone',
+	duration: 'Length',
+	zoom_url: 'Zoom link',
+	meeting_id: 'Meeting ID',
+	passcode: 'Passcode',
+};
+const showValue = (field, value) =>
+	value === '' || value === null || value === undefined
+		? '(empty)'
+		: field === 'duration'
+		? length(Number(value))
+		: field === 'date'
+		? longDate(new Date(value + 'T12:00:00Z').getTime(), 'UTC')
+		: String(value);
+const syncStates = {
+	synced: ['Synchronized', { good: true }],
+	pending: ['Pending synchronization', {}],
+	overridden: ['Manually overridden', {}],
+	conflict: ['Conflict detected', { warn: true }],
+	failed: ['Synchronization failed', { warn: true }],
+	deleted: ['Cancelled in Zoom', { warn: true }],
+};
+export function syncState(z) {
+	if (!z) return null;
+	if (z.state === 'deleted') return 'deleted';
+	if (Object.keys(z.conflicts || {}).length) return 'conflict';
+	if (z.state === 'failed') return 'failed';
+	if (z.state === 'pending') return 'pending';
+	if ((z.overrides || []).length) return 'overridden';
+	return 'synced';
+}
+function SyncBadge({ zoom }) {
+	const state = syncState(zoom);
+	if (!state) return <small>Entered here</small>;
+	const [text, tone] = syncStates[state];
+	return <Badge {...tone}>{text}</Badge>;
+}
+
+/** Keep WordPress value / Accept Zoom value, for each field where Zoom changed an overridden value. */
+function Conflicts({ row, run, busy, close }) {
+	const conflicts = Object.entries(row.zoom.conflicts || {});
+	return (
+		<Modal title="Zoom changed a field you set here" onRequestClose={() => !busy && close()}>
+			<p className="oac-form-lead">
+				You chose to set these fields in WordPress instead of Zoom. Zoom has since changed them. Choose which value the
+				website should use.
+			</p>
+			{!conflicts.length && <p>No conflicts left for this session.</p>}
+			{conflicts.map(([field, c]) => (
+				<section className="oac-conflict" key={field}>
+					<h3>{zoomLabels[field] || field}</h3>
+					<dl>
+						<div>
+							<dt>Current WordPress value</dt>
+							<dd>{showValue(field, c.wp)}</dd>
+						</div>
+						<div>
+							<dt>Latest Zoom value</dt>
+							<dd>{showValue(field, c.zoom)}</dd>
+						</div>
+					</dl>
+					<small>Zoom changed it on {c.at ? new Date(c.at * 1000).toLocaleString() : '—'}.</small>
+					<div className="line oac-conflict-actions">
+						<Button
+							disabled={busy}
+							onClick={() =>
+								run('sessions/' + row.id + '/resolve', 'POST', { field, choice: 'keep' }, 'Kept the WordPress value. Later Zoom changes to it will be shown here again.')
+							}
+						>
+							Keep WordPress value
+						</Button>
+						<Button
+							variant="primary"
+							disabled={busy}
+							onClick={() =>
+								run('sessions/' + row.id + '/resolve', 'POST', { field, choice: 'zoom' }, 'Zoom’s value accepted. This field follows Zoom again.')
+							}
+						>
+							Accept Zoom value
+						</Button>
+					</div>
+				</section>
+			))}
+			<div className="oac-actions">
+				<Button onClick={close}>Close</Button>
+			</div>
+		</Modal>
+	);
+}
+
+/** What the session's Zoom record says, its overrides, and "Sync with Zoom now". */
+function SyncDetails({ row, run, busy, close, openConflicts }) {
+	const z = row.zoom;
+	const state = syncState(z);
+	const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString() : '—');
+	return (
+		<Modal title="Synchronization details" onRequestClose={() => !busy && close()}>
+			<p>
+				<SyncBadge zoom={z} />
+			</p>
+			{state === 'failed' && (
+				<Notice status="warning" isDismissible={false}>
+					The last attempt to read this meeting from Zoom failed: {z.error || 'unknown error'} It is tried again
+					automatically with the next check.
+				</Notice>
+			)}
+			{state === 'deleted' && (
+				<Notice status="warning" isDismissible={false}>
+					This meeting {z.occurrenceId ? 'occurrence ' : ''}was deleted in Zoom on {when(z.deletedAt)}. The session is
+					kept here and shown as cancelled on the website. You may delete it here if you no longer need the record.
+				</Notice>
+			)}
+			{state === 'conflict' && (
+				<Notice status="warning" isDismissible={false}>
+					Zoom changed {Object.keys(z.conflicts).length === 1 ? 'a field' : 'fields'} you set here.{' '}
+					<button type="button" className="oac-link" onClick={openConflicts}>
+						Resolve the conflict
+					</button>
+				</Notice>
+			)}
+			{z.duplicate && (
+				<Notice status="warning" isDismissible={false}>
+					Possible duplicate: “{z.duplicate.title}” looks like the same meeting. If it was entered by hand, delete
+					one of them so that it is not shown twice.
+				</Notice>
+			)}
+			<dl>
+				<div><dt>Zoom meeting ID</dt><dd>{Zoom.format(z.meetingId)}</dd></div>
+				{z.series && <div><dt>Recurring</dt><dd>{z.recurrence || 'Yes'} · occurrence {z.occurrenceId}</dd></div>}
+				{z.series && <div><dt>Course and description</dt><dd>{z.detached ? 'Set for this session only' : 'Shared by the whole series'}</dd></div>}
+				<div><dt>Zoom host</dt><dd>{z.host || '—'}</dd></div>
+				<div><dt>First imported</dt><dd>{when(z.importedAt)}</dd></div>
+				<div><dt>Last read from Zoom</dt><dd>{when(z.syncedAt)}</dd></div>
+			</dl>
+			<h3 className="oac-sheet-h">Fields from Zoom</h3>
+			<dl>
+				{Object.keys(zoomLabels).map((f) => (
+					<div key={f}>
+						<dt>{zoomLabels[f]}</dt>
+						<dd>
+							{(z.overrides || []).includes(f) ? (
+								<>
+									<span>{showValue(f, row.session[f])}</span>
+									<small>
+										Set here · Zoom: {showValue(f, z.zoom[f])}{' '}
+										<button
+											type="button"
+											className="oac-link"
+											disabled={busy}
+											onClick={() => run('sessions/' + row.id + '/resolve', 'POST', { field: f, choice: 'restore' }, zoomLabels[f] + ' follows Zoom again.')}
+										>
+											Restore Zoom value
+										</button>
+									</small>
+								</>
+							) : (
+								showValue(f, z.zoom[f])
+							)}
+						</dd>
+					</div>
+				))}
+			</dl>
+			<div className="oac-actions">
+				<Button onClick={close}>Close</Button>
+				<Button
+					variant="primary"
+					disabled={busy || state === 'deleted'}
+					onClick={() => run('sessions/' + row.id + '/sync', 'POST', {}, 'Read again from Zoom.')}
+				>
+					Sync with Zoom now
+				</Button>
+			</div>
+		</Modal>
+	);
+}
+const Zoom = {
+	format: (id) => {
+		const d = String(id || '').replace(/\D/g, '');
+		return d.length === 11 ? d.slice(0, 3) + ' ' + d.slice(3, 7) + ' ' + d.slice(7) : d.length >= 9 ? d.slice(0, 3) + ' ' + d.slice(3, 6) + ' ' + d.slice(6) : d || '—';
+	},
+};
+
+/** Other published sessions at the same time, and sessions that look like the same Zoom meeting. */
+function clashes(rows, id, session, at, end) {
+	const number = (s) => (s.meeting_id || '').replace(/\D/g, '') || ((s.zoom_url || '').match(/\/(?:j|w|s)\/(\d{9,12})/) || [])[1] || '';
+	const mine = number(session);
+	const out = [];
+	for (const r of rows) {
+		if (r.id === id) continue;
+		const overlap = session.status === 'scheduled' && r.session.status === 'scheduled' && at < r.end * 1000 && r.start * 1000 < end;
+		// Same meeting ID within a day: probably the same meeting entered twice (a reused monthly link is fine).
+		const same = mine && number(r.session) === mine && Math.abs(r.start * 1000 - at) < 86400000;
+		if (overlap || same) out.push({ row: r, why: overlap ? 'at the same time' : 'same Zoom meeting ID' });
+	}
+	return out;
+}
+
 /** Where the session is in time, for the table. */
 function phase(row, now) {
 	if (row.session.status === 'draft') return ['Draft', {}];
@@ -147,11 +352,42 @@ function check(s) {
 	return e;
 }
 
+/** A field Zoom fills in: locked, unless the admin ticks "set it here" (an override). */
+function Lock({ field, zoom, overrides, toggle, children }) {
+	if (!zoom) return children;
+	const on = overrides.includes(field);
+	return (
+		<div className={'oac-lock' + (on ? ' is-open' : '')}>
+			<fieldset disabled={!on} className="oac-lock-field">
+				{children}
+			</fieldset>
+			<CheckboxControl
+				className="oac-lock-toggle"
+				label={on ? 'Set here, overriding Zoom (untick to follow Zoom again)' : 'Comes from Zoom. Tick to set it here instead'}
+				checked={on}
+				onChange={(value) => toggle(field, value)}
+			/>
+		</div>
+	);
+}
+
 function Editor({ data, run, busy, start, close }) {
 	const o = data.options;
 	const [s, set] = useState(start.session);
 	const [tried, setTried] = useState(false);
-	const change = (patch) => set((old) => ({ ...old, ...patch }));
+	const zoom = start.zoom || null;
+	const [overrides, setOverrides] = useState(zoom ? zoom.overrides || [] : []);
+	const [scope, setScope] = useState(zoom && zoom.detached ? 'single' : 'series');
+	const [warning, setWarning] = useState(null);
+	const change = (patch) => {
+		setWarning(null);
+		set((old) => ({ ...old, ...patch }));
+	};
+	const toggle = (field, value) => {
+		setOverrides((list) => (value ? [...new Set([...list, field])] : list.filter((f) => f !== field)));
+		if (!value && zoom) change({ [field]: zoom.zoom[field] });
+	};
+	const lock = { zoom, overrides, toggle };
 	const errors = check(s);
 	const shown = tried ? errors : {};
 	const at = instant(s.date, s.time, s.timezone);
@@ -163,7 +399,16 @@ function Editor({ data, run, busy, start, close }) {
 		event.preventDefault();
 		setTried(true);
 		if (Object.keys(errors).length) return;
-		const body = { session: { ...s, title: s.title.trim(), zoom_url: s.zoom_url.trim(), meeting_id: s.meeting_id.trim() } };
+		const found = at && end ? clashes(data.rows, start.id, s, at, end) : [];
+		if (found.length && !warning) {
+			setWarning(found);
+			return;
+		}
+		const body = {
+			session: { ...s, title: s.title.trim(), zoom_url: s.zoom_url.trim(), meeting_id: s.meeting_id.trim() },
+			confirm: found.length > 0,
+			...(zoom ? { overrides, scope } : {}),
+		};
 		const ok = start.id
 			? await run('sessions/' + start.id, 'PUT', body, 'Session saved. The calendar on the website is up to date.')
 			: await run('sessions', 'POST', body, 'Session added to the calendar.');
@@ -175,6 +420,13 @@ function Editor({ data, run, busy, start, close }) {
 				Everything here appears in the “Live Sessions” calendar on the Our Courses page, except the Zoom
 				details, which are shown only at the time you choose below.
 			</p>
+			{zoom && (
+				<Notice status="info" isDismissible={false}>
+					This session comes from Zoom (meeting {Zoom.format(zoom.meetingId)}{zoom.series ? ', ' + (zoom.recurrence || 'recurring').toLowerCase() + ' series' : ''}).
+					The title, date, time, length and joining details follow Zoom automatically. To use a different value on the
+					website, tick the box under that field.
+				</Notice>
+			)}
 			{tried && Object.keys(errors).length > 0 && (
 				<Notice status="error" isDismissible={false}>
 					Please check the {Object.keys(errors).length === 1 ? 'field' : Object.keys(errors).length + ' fields'} marked
@@ -184,6 +436,7 @@ function Editor({ data, run, busy, start, close }) {
 			<form onSubmit={submit} noValidate>
 				<fieldset disabled={busy}>
 					<Section icon={Info} title="About the session" intro="What visitors read in the calendar.">
+						<Lock field="title" {...lock}>
 						<div>
 							<TextControl
 								label="Title"
@@ -194,6 +447,7 @@ function Editor({ data, run, busy, start, close }) {
 							/>
 							<Problem text={shown.title} />
 						</div>
+						</Lock>
 						<div className="oac-form-pair">
 							<SelectControl
 								label="Type of session"
@@ -254,6 +508,7 @@ function Editor({ data, run, busy, start, close }) {
 						title="Date and time"
 						intro="Enter the time as it is in the time zone you choose. Visitors see it converted to their own time automatically."
 					>
+						<Lock field="date" {...lock}>
 						<div className="oac-date">
 							<span className="oac-label">Date</span>
 							<DatePicker
@@ -267,7 +522,9 @@ function Editor({ data, run, busy, start, close }) {
 							<small>Pick the day of the session. Days that already have a session have a dot.</small>
 							<Problem text={shown.date} />
 						</div>
+						</Lock>
 						<div className="oac-form-pair">
+							<Lock field="time" {...lock}>
 							<div>
 								<TextControl
 									label="Start time"
@@ -278,6 +535,8 @@ function Editor({ data, run, busy, start, close }) {
 								/>
 								<Problem text={shown.time} />
 							</div>
+							</Lock>
+							<Lock field="duration" {...lock}>
 							<div>
 								<SelectControl
 									label="Length"
@@ -288,7 +547,9 @@ function Editor({ data, run, busy, start, close }) {
 								/>
 								<Problem text={shown.duration} />
 							</div>
+							</Lock>
 						</div>
+						<Lock field="timezone" {...lock}>
 						<SelectControl
 							label="Time zone"
 							value={s.timezone}
@@ -296,6 +557,7 @@ function Editor({ data, run, busy, start, close }) {
 							onChange={(timezone) => change({ timezone })}
 							help="The time zone of the start time above. For India choose Asia/Kolkata."
 						/>
+						</Lock>
 						{at && end && (
 							<div className="oac-preview" role="status">
 								<Clock aria-hidden="true" />
@@ -321,6 +583,7 @@ function Editor({ data, run, busy, start, close }) {
 						title="Zoom"
 						intro="Copy these from the Zoom invitation (in Zoom: Meetings → your meeting → Copy invitation)."
 					>
+						<Lock field="zoom_url" {...lock}>
 						<div>
 							<TextControl
 								label="Zoom link"
@@ -332,7 +595,9 @@ function Editor({ data, run, busy, start, close }) {
 							/>
 							<Problem text={shown.zoom_url} />
 						</div>
+						</Lock>
 						<div className="oac-form-pair">
+							<Lock field="meeting_id" {...lock}>
 							<div>
 								<TextControl
 									label="Meeting ID (optional)"
@@ -343,6 +608,8 @@ function Editor({ data, run, busy, start, close }) {
 								/>
 								<Problem text={shown.meeting_id} />
 							</div>
+							</Lock>
+							<Lock field="passcode" {...lock}>
 							<TextControl
 								label="Passcode (optional)"
 								value={s.passcode}
@@ -350,6 +617,7 @@ function Editor({ data, run, busy, start, close }) {
 								onChange={(passcode) => change({ passcode })}
 								help="Shown together with the link."
 							/>
+							</Lock>
 						</div>
 						<SelectControl
 							label="When to show the Zoom link"
@@ -382,12 +650,44 @@ function Editor({ data, run, busy, start, close }) {
 						/>
 					</Section>
 
+					{zoom && zoom.series && (
+						<Section icon={CalendarDays} title="Recurring series" intro={'This is one session of a ' + (zoom.recurrence || 'recurring').toLowerCase() + ' Zoom meeting.'}>
+							<SelectControl
+								label="Apply the type, audience, course, language, teacher, description, link setting and status to"
+								value={scope}
+								options={[
+									{ value: 'series', label: 'Every session in this series (recommended)' },
+									{ value: 'single', label: 'Only this session' },
+								]}
+								onChange={setScope}
+								help={
+									scope === 'series'
+										? 'New sessions Zoom adds to the series get these details too. Sessions you changed on their own keep their own details.'
+										: 'Use this for an exception, e.g. a guest teacher or a cancelled week. Later series-wide changes will not overwrite this session.'
+								}
+							/>
+						</Section>
+					)}
+					{warning && (
+						<Notice status="warning" isDismissible={false} className="oac-clash">
+							<strong>Please check before saving.</strong>
+							<ul>
+								{warning.map(({ row, why }) => (
+									<li key={row.id}>
+										“{row.session.title}”, {longDate(row.start * 1000, row.session.timezone)} at {clock(row.start * 1000, row.session.timezone)}: {why}
+										{why === 'same Zoom meeting ID' ? ' (possible duplicate)' : ''}.
+									</li>
+								))}
+							</ul>
+							Visitors would see {warning.length === 1 ? 'both sessions' : 'all of them'}. Press “{start.id ? 'Save anyway' : 'Add anyway'}” if this is intended.
+						</Notice>
+					)}
 					<div className="oac-actions">
 						<Button type="button" onClick={close}>
 							Cancel
 						</Button>
 						<Button type="submit" variant="primary" disabled={busy}>
-							{start.id ? 'Save session' : 'Add to calendar'}
+							{warning ? (start.id ? 'Save anyway' : 'Add anyway') : start.id ? 'Save session' : 'Add to calendar'}
 						</Button>
 					</div>
 				</fieldset>
@@ -433,6 +733,11 @@ export default function Sessions({ data, run, busy }) {
 	const [day, setDay] = useState(null);
 	const [editing, edit] = useState(null);
 	const [removing, remove] = useState(null);
+	const [detailsId, openDetails] = useState(null);
+	const [conflictId, openConflict] = useState(null);
+	const attention = (r) => ['conflict', 'failed'].includes(syncState(r.zoom)) || !!r.zoom?.duplicate;
+	const needing = rows.filter((r) => attention(r) && r.end >= now);
+	const zoomDrafts = rows.filter((r) => r.zoom && r.session.status === 'draft' && r.end >= now && r.zoom.state !== 'deleted');
 	const blank = (date) => ({
 		session: {
 			title: '',
@@ -462,6 +767,8 @@ export default function Sessions({ data, run, busy }) {
 				if (view === 'upcoming') return r.end >= now && r.session.status !== 'draft';
 				if (view === 'past') return r.end < now && r.session.status !== 'draft';
 				if (view === 'draft') return r.session.status === 'draft';
+				if (view === 'attention') return attention(r);
+				if (view === 'zoom') return !!r.zoom;
 				return true;
 			}),
 		[data, view, day],
@@ -504,6 +811,13 @@ export default function Sessions({ data, run, busy }) {
 					<Badge warn>Missing</Badge>
 				),
 		],
+		['Zoom sync', (r) => syncState(r.zoom) || '', (r) => (
+			<div>
+				<SyncBadge zoom={r.zoom} />
+				{r.zoom?.duplicate && <small className="oac-warn">Possible duplicate</small>}
+				{r.zoom?.series && <small>{r.zoom.recurrence || 'Recurring'} series</small>}
+			</div>
+		)],
 		[
 			'Status',
 			(r) => r.session.status,
@@ -520,10 +834,19 @@ export default function Sessions({ data, run, busy }) {
 					label={'Actions for ' + r.session.title}
 					items={[
 						['Edit', () => edit(r)],
-						[
+						...(r.zoom
+							? [
+									['Synchronization details', () => openDetails(r.id)],
+									...(Object.keys(r.zoom.conflicts || {}).length ? [['Resolve conflict', () => openConflict(r.id)]] : []),
+									...(r.zoom.state !== 'deleted'
+										? [['Sync with Zoom now', () => run('sessions/' + r.id + '/sync', 'POST', {}, 'Read again from Zoom.')]]
+										: []),
+							  ]
+							: []),
+						...(r.zoom ? [] : [[
 							'Duplicate for next month',
 							() => edit({ session: { ...r.session, date: nextMonth(r.session.date), status: r.session.status === 'cancelled' ? 'scheduled' : r.session.status } }),
-						],
+						]]),
 						...(r.session.zoom_url
 							? [['Open Zoom link', () => window.open(r.session.zoom_url, '_blank', 'noopener')]]
 							: []),
@@ -541,7 +864,7 @@ export default function Sessions({ data, run, busy }) {
 									],
 							  ]
 							: []),
-						['Delete', () => remove(r)],
+						...(r.zoom && r.zoom.state !== 'deleted' ? [] : [['Delete', () => remove(r)]]),
 					]}
 				>
 					<Ellipsis />
@@ -585,12 +908,43 @@ export default function Sessions({ data, run, busy }) {
 							View on the website
 						</a>
 					)}
+					{data.zoom?.configured && (
+						<Button disabled={busy} onClick={() => run('zoom/sync', 'POST', {}, 'Synchronised with Zoom.')}>
+							<RefreshCw aria-hidden="true" />
+							Sync with Zoom
+						</Button>
+					)}
 					<Button variant="primary" disabled={busy} onClick={() => edit(blank(day || ''))}>
 						<Plus aria-hidden="true" />
 						Add session
 					</Button>
 				</div>
 			</div>
+			{!data.zoom?.configured && (
+				<Notice status="info" isDismissible={false}>
+					Connect Zoom under <a href={window.oacAdmin?.base + 'settings'}>OAC Commerce → Settings</a> to bring your Zoom
+					meetings in automatically. Until then, sessions are entered here by hand.
+				</Notice>
+			)}
+			{needing.length > 0 && (
+				<Notice status="warning" isDismissible={false}>
+					{needing.length === 1 ? '1 session needs' : needing.length + ' sessions need'} your attention (a conflict with
+					Zoom, a failed sync or a possible duplicate).{' '}
+					<button type="button" className="oac-link" onClick={() => { setDay(null); setView('attention'); }}>
+						Show them
+					</button>
+				</Notice>
+			)}
+			{zoomDrafts.length > 0 && (
+				<Notice status="info" isDismissible={false}>
+					{zoomDrafts.length === 1 ? '1 meeting from Zoom is' : zoomDrafts.length + ' meetings from Zoom are'} waiting as
+					{zoomDrafts.length === 1 ? ' a draft' : ' drafts'}: add the course and description, then set the status to
+					“Published”.{' '}
+					<button type="button" className="oac-link" onClick={() => { setDay(null); setView('draft'); }}>
+						Show drafts
+					</button>
+				</Notice>
+			)}
 			{data.limited && (
 				<Notice status="info" isDismissible={false}>
 					Showing the first 500 sessions.
@@ -617,11 +971,11 @@ export default function Sessions({ data, run, busy }) {
 					<div className="oac-howto">
 						<h3>How it works</h3>
 						<ol>
-							<li>Create the meeting in Zoom first, and copy its invitation link.</li>
-							<li>Choose “Add session”, fill in the form and paste the link.</li>
+							<li>Schedule the meeting in Zoom. If Zoom is connected (OAC Commerce → Settings), it arrives here as a draft by itself; otherwise copy its invitation link.</li>
+							<li>Open the draft (or choose “Add session”), add the course and description, and set the status to “Published”.</li>
 							<li>The session appears at once in the Live Sessions calendar on the Our Courses page, in each visitor’s own time zone.</li>
 							<li>The “Join on Zoom” button appears at the time you choose. Visitors can add the session to Google Calendar, Apple Calendar or Outlook.</li>
-							<li>To repeat a session next month, choose “Duplicate for next month” in its ••• menu.</li>
+							<li>Changes made in Zoom update the session automatically. To repeat a hand-entered session next month, choose “Duplicate for next month” in its ••• menu.</li>
 						</ol>
 					</div>
 				</Card>
@@ -634,6 +988,8 @@ export default function Sessions({ data, run, busy }) {
 								<option value="upcoming">Upcoming</option>
 								<option value="past">Finished</option>
 								<option value="draft">Drafts</option>
+								<option value="attention">Needs attention</option>
+								<option value="zoom">From Zoom</option>
 								<option value="all">All sessions</option>
 							</select>
 						)}
@@ -720,6 +1076,18 @@ export default function Sessions({ data, run, busy }) {
 				/>
 			)}
 			{removing && <Remove row={removing} run={run} busy={busy} close={() => remove(null)} />}
+			{detailsId && rows.find((r) => r.id === detailsId)?.zoom && (
+				<SyncDetails
+					row={rows.find((r) => r.id === detailsId)}
+					run={run}
+					busy={busy}
+					close={() => openDetails(null)}
+					openConflicts={() => { openDetails(null); openConflict(detailsId); }}
+				/>
+			)}
+			{conflictId && rows.find((r) => r.id === conflictId)?.zoom && (
+				<Conflicts row={rows.find((r) => r.id === conflictId)} run={run} busy={busy} close={() => openConflict(null)} />
+			)}
 		</div>
 	);
 }

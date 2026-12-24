@@ -7,6 +7,7 @@ import apiFetch from '@wordpress/api-fetch';
 import Courses from './courses';
 import Enquiries from './enquiries';
 import Sessions from './sessions';
+import ZoomSettings from './zoom';
 import './generated.css';
 import './index.css';
 import { Card, Button, Badge } from './ui';
@@ -611,7 +612,10 @@ export function App({ page }) {
 				) : page === 'enquiries' ? (
 					<Enquiries {...{ data, run, busy }} />
 				) : page === 'settings' ? (
-					<Settings {...{ data, run, busy }} />
+					<>
+						<Settings {...{ data, run, busy }} />
+						<ZoomSettings request={request} />
+					</>
 				) : (
 					<>
 						<Summary data={data} diagnostics={page === 'diagnostics'} />
