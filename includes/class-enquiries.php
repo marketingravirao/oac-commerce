@@ -495,12 +495,28 @@ final class Enquiries {
 
 		$step = 'link';
 		if ( '1' !== get_post_meta( $post_id, '_oac_ghl_linked', true ) ) {
-			$linked = GHL_API::enquiry_request( '/associations/relations', 'POST', array(
-				'locationId'     => $location,
-				'associationId'  => $schema['association_id'],
-				'firstRecordId'  => $record,
-				'secondRecordId' => $contact,
-			) );
+			// HighLevel may keep the association with the contact as its first side. The order that
+			// works is saved with the setup, so only the first link ever needs the second try.
+			$contact_first = ! empty( $schema['contact_first'] );
+			$link = static function ( bool $contact_first ) use ( $location, $schema, $record, $contact ) {
+				return GHL_API::enquiry_request( '/associations/relations', 'POST', array(
+					'locationId'     => $location,
+					'associationId'  => $schema['association_id'],
+					'firstRecordId'  => $contact_first ? $contact : $record,
+					'secondRecordId' => $contact_first ? $record : $contact,
+				) );
+			};
+			$linked = $link( $contact_first );
+			if ( 'http_422' === $linked && preg_match( '/invalid record id/i', GHL_API::$enquiry_error ) ) {
+				$first_error = GHL_API::$enquiry_error;
+				$linked = $link( ! $contact_first );
+				if ( ! is_string( $linked ) ) {
+					$schema['contact_first'] = ! $contact_first;
+					update_option( self::SCHEMA_OPTION, $schema, false );
+				} elseif ( '' === GHL_API::$enquiry_error ) {
+					GHL_API::$enquiry_error = $first_error;
+				}
+			}
 			// The link may exist from an earlier attempt whose answer was lost.
 			$exists = is_string( $linked ) && in_array( $linked, array( 'http_400', 'http_409', 'http_422' ), true )
 				&& preg_match( '/already\s+(exists|associated|linked)|duplicate/i', GHL_API::$enquiry_error );

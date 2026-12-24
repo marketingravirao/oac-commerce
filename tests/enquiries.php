@@ -229,6 +229,24 @@ GHL_API::$errors['POST /associations/relations'] = 'firstRecordId must be a vali
 $meta[10] = array( '_oac_enquiry' => $data, '_oac_ghl_status' => 'failed', '_oac_ghl_attempts' => 1, '_oac_ghl_contact' => 'CON2', '_oac_ghl_record' => 'REC2' );
 verify( 'http_422' === Enquiries::send( 10 ) && 'failed' === $meta[10]['_oac_ghl_status'], 'any other 422 is a failure' );
 
+// HighLevel keeps the association contact-first: "Invalid record id" swaps the sides once, and the
+// order that worked is saved, so the next enquiry links at the first try.
+$meta[11] = array( '_oac_enquiry' => $data, '_oac_ghl_status' => 'failed', '_oac_ghl_attempts' => 1, '_oac_ghl_contact' => 'CON3', '_oac_ghl_record' => 'REC3' );
+GHL_API::$calls = array();
+GHL_API::$answers['POST /associations/relations'] = array( 'http_422', (object) array( 'id' => 'REL3' ) );
+GHL_API::$errors['POST /associations/relations'] = "Invalid record id : 'REC3' for association : enquiry_contact";
+verify( 'sent' === Enquiries::send( 11 ), 'swapped sides link the record' );
+$links = array_values( array_filter( GHL_API::$calls, static fn( $call ) => 'POST /associations/relations' === $call[0] ) );
+verify( 2 === count( $links ) && 'REC3' === $links[0][1]['firstRecordId'] && 'CON3' === $links[1][1]['firstRecordId'] && 'REC3' === $links[1][1]['secondRecordId'], 'second try puts the contact first' );
+verify( true === $options['oac_enquiry_schema']['contact_first'], 'the working order is saved with the setup' );
+$meta[12] = array( '_oac_enquiry' => $data, '_oac_ghl_status' => 'failed', '_oac_ghl_attempts' => 1, '_oac_ghl_contact' => 'CON4', '_oac_ghl_record' => 'REC4' );
+GHL_API::$calls = array();
+GHL_API::$answers['POST /associations/relations'] = (object) array( 'id' => 'REL4' );
+verify( 'sent' === Enquiries::send( 12 ) && 1 === count( GHL_API::$calls ) && 'CON4' === GHL_API::$calls[0][1]['firstRecordId'], 'later enquiries use the saved order at once' );
+$meta[13] = array( '_oac_enquiry' => $data, '_oac_ghl_status' => 'failed', '_oac_ghl_attempts' => 1, '_oac_ghl_contact' => 'CON5', '_oac_ghl_record' => 'REC5' );
+GHL_API::$answers['POST /associations/relations'] = 'http_422';
+verify( 'http_422' === Enquiries::send( 13 ) && false !== strpos( $meta[13]['_oac_ghl_error_detail'], 'Invalid record id' ), 'both orders refused: the failure and its reason are kept' );
+
 // Every failure is tried again, configuration problems included, and the retries never stop.
 $events = array();
 Config::$location = '';
