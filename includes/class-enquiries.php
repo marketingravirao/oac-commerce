@@ -169,7 +169,7 @@ final class Enquiries {
 			'country'    => $country,
 			'experience' => self::CHOICES['experience'][ $experience ],
 			'goal'       => self::CHOICES['goal'][ $goal ],
-			'course'     => '' === $course ? 'Not sure yet' : $course,
+			'course'     => '' === $course ? 'Other' : $course,
 			'question'   => $question,
 		);
 	}

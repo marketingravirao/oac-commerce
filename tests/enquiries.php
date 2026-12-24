@@ -111,7 +111,7 @@ $data = Enquiries::validate( $valid );
 verify( is_array( $data ) && 'Asha Rao' === $data['name'], 'name is cleaned' );
 verify( 'I know the basics' === $data['experience'] && 'Professional practice' === $data['goal'], 'choices are stored as labels' );
 verify( "Line one\nLine two" === $data['question'], 'question keeps its lines' );
-verify( 'Not sure yet' === Enquiries::validate( array( 'course' => '' ) + $valid )['course'], 'empty course reads "Not sure yet"' );
+verify( 'Other' === Enquiries::validate( array( 'course' => '' ) + $valid )['course'], 'empty course reads "Other"' );
 verify( 'invalid' === Enquiries::validate( array( 'email' => 'not-an-email' ) + $valid ), 'bad email is refused' );
 verify( 'invalid' === Enquiries::validate( array( 'name' => '' ) + $valid ), 'empty name is refused' );
 verify( 'invalid' === Enquiries::validate( array( 'experience' => 'guru' ) + $valid ), 'unknown experience is refused' );
