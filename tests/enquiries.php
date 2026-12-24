@@ -1,0 +1,219 @@
+<?php
+// Standalone CLI tests for website enquiries. Doubles replace WordPress and HighLevel.
+namespace OAC\Commerce;
+
+if ( 'cli' !== PHP_SAPI || defined( 'ABSPATH' ) ) {
+	exit( 1 );
+}
+define( 'ABSPATH', __DIR__ . '/' );
+const HOUR_IN_SECONDS = 3600;
+$checks = 0;
+
+function verify( $condition, $label ) {
+	global $checks;
+	if ( ! $condition ) {
+		fwrite( STDERR, "FAIL: $label\n" );
+		exit( 1 );
+	}
+	++$checks;
+}
+
+final class Config {
+	public static $location = 'LOC1';
+	public static function ids(): array { return array( 'location_id' => self::$location, 'store_id' => '' ); }
+}
+final class Operations {
+	public static function message( string $code ): string { return $code; }
+}
+// Scripted HighLevel: answers by "METHOD path-without-query" and records every call.
+final class GHL_API {
+	public static $calls = array();
+	public static $answers = array();
+	public static function enquiry_request( string $path, string $method, array $body = array() ) {
+		$route = $method . ' ' . strtok( $path, '?' );
+		self::$calls[] = array( $route, $body );
+		$answer = self::$answers[ $route ] ?? 'http_500';
+		if ( is_array( $answer ) ) {
+			$answer = count( $answer ) > 1 ? array_shift( self::$answers[ $route ] ) : $answer[0];
+		}
+		return is_callable( $answer ) ? $answer( $body ) : $answer;
+	}
+	public static function count( string $route ): int {
+		return count( array_filter( self::$calls, static fn( $call ) => $call[0] === $route ) );
+	}
+}
+
+final class Database {
+	public $options = 'test_options';
+	public $held = false;
+	public function prepare( $sql, ...$args ) { return $sql; }
+	public function get_var( $query ) {
+		if ( false !== strpos( $query, 'RELEASE_LOCK' ) ) {
+			return 1;
+		}
+		return $this->held ? 0 : 1;
+	}
+}
+$wpdb = new Database();
+$options = array();
+$meta = array();
+$events = array();
+function get_option( $key, $default = false ) { return $GLOBALS['options'][ $key ] ?? $default; }
+function update_option( $key, $value, $autoload = null ) { $GLOBALS['options'][ $key ] = $value; return true; }
+function delete_option( $key ) { unset( $GLOBALS['options'][ $key ] ); return true; }
+function wp_cache_delete( ...$args ) {}
+function get_post_type( $id ) { return isset( $GLOBALS['meta'][ $id ] ) ? Enquiries::POST_TYPE : false; }
+function get_post_meta( $id, $key, $single ) { return $GLOBALS['meta'][ $id ][ $key ] ?? ''; }
+function update_post_meta( $id, $key, $value ) { $GLOBALS['meta'][ $id ][ $key ] = $value; }
+function delete_post_meta( $id, $key ) { unset( $GLOBALS['meta'][ $id ][ $key ] ); }
+function wp_schedule_single_event( $time, $hook, $args ) { $GLOBALS['events'][] = array( $time, $hook, $args ); }
+function sanitize_text_field( $value ) { return trim( preg_replace( '/[\r\n\t ]+/', ' ', strip_tags( $value ) ) ); }
+function sanitize_textarea_field( $value ) { return trim( strip_tags( $value ) ); }
+function sanitize_email( $value ) { return trim( $value ); }
+if ( ! function_exists( 'mb_strlen' ) ) {
+	function mb_strlen( $value ) { return preg_match_all( '/./us', $value ); } // WordPress supplies this when mbstring is missing.
+}
+function is_email( $value ) { return false !== filter_var( $value, FILTER_VALIDATE_EMAIL ); }
+
+require dirname( __DIR__ ) . '/includes/class-enquiries.php';
+
+$setup = static function () {
+	GHL_API::$calls = array();
+	GHL_API::$answers = array(
+		'GET /objects/' => (object) array( 'objects' => array( (object) array( 'key' => 'contact', 'id' => 'c' ) ) ),
+		'POST /objects/' => (object) array( 'object' => (object) array( 'id' => 'OBJ1', 'key' => Enquiries::OBJECT_KEY ) ),
+		'GET /custom-fields/object-key/custom_objects.enquiry' => (object) array( 'fields' => array(), 'folders' => array() ),
+		'POST /custom-fields/folder' => (object) array( 'id' => 'FOLDER1' ),
+		'POST /custom-fields/' => (object) array( 'field' => (object) array( 'id' => 'F' ) ),
+		'GET /associations/' => (object) array( 'associations' => array() ),
+		'POST /associations/' => (object) array( 'id' => 'ASSOC1' ),
+	);
+};
+
+// --- Validation
+$valid = array(
+	'name' => ' Asha  Rao ', 'email' => 'asha@example.com', 'whatsapp' => '+91 98765 43210', 'country' => 'India',
+	'experience' => 'basics', 'goal' => 'professional', 'course' => 'Level 2: Professional Astrologer',
+	'question' => "Line one\nLine two", 'consent' => 'on',
+);
+$data = Enquiries::validate( $valid );
+verify( is_array( $data ) && 'Asha Rao' === $data['name'], 'name is cleaned' );
+verify( 'I know the basics' === $data['experience'] && 'Professional practice' === $data['goal'], 'choices are stored as labels' );
+verify( "Line one\nLine two" === $data['question'], 'question keeps its lines' );
+verify( 'Not sure yet' === Enquiries::validate( array( 'course' => '' ) + $valid )['course'], 'empty course reads "Not sure yet"' );
+verify( 'invalid' === Enquiries::validate( array( 'email' => 'not-an-email' ) + $valid ), 'bad email is refused' );
+verify( 'invalid' === Enquiries::validate( array( 'name' => '' ) + $valid ), 'empty name is refused' );
+verify( 'invalid' === Enquiries::validate( array( 'experience' => 'guru' ) + $valid ), 'unknown experience is refused' );
+verify( 'invalid' === Enquiries::validate( array( 'goal' => array( 'x' ) ) + $valid ), 'array goal is refused' );
+verify( 'invalid' === Enquiries::validate( array( 'whatsapp' => 'call me' ) + $valid ), 'bad WhatsApp number is refused' );
+verify( is_array( Enquiries::validate( array( 'whatsapp' => '' ) + $valid ) ), 'WhatsApp is optional' );
+verify( 'invalid' === Enquiries::validate( array( 'name' => str_repeat( 'a', 101 ) ) + $valid ), 'long name is refused' );
+$no_consent = $valid;
+unset( $no_consent['consent'] );
+verify( 'consent' === Enquiries::validate( $no_consent ), 'consent is required' );
+
+// --- Setup: created once, then the saved flag stops any further lookups or creation
+$setup();
+$schema = Enquiries::schema();
+verify( is_array( $schema ) && 'OBJ1' === $schema['object_id'] && 'ASSOC1' === $schema['association_id'], 'setup returns the object and association' );
+verify( 1 === GHL_API::count( 'POST /objects/' ), 'object created once' );
+verify( 1 === GHL_API::count( 'POST /custom-fields/folder' ), 'one field folder created' );
+verify( 10 === GHL_API::count( 'POST /custom-fields/' ), 'all ten fields created' );
+$keys = array_map( static fn( $call ) => $call[1]['fieldKey'], array_filter( GHL_API::$calls, static fn( $call ) => 'POST /custom-fields/' === $call[0] ) );
+verify( in_array( 'custom_objects.enquiry.question', $keys, true ), 'field keys carry the object key' );
+verify( 1 === GHL_API::count( 'POST /associations/' ), 'association created once' );
+verify( 'LOC1' === $options['oac_enquiry_schema']['location'], 'flag saved for the location' );
+
+GHL_API::$calls = array();
+for ( $i = 0; $i < 3; $i++ ) {
+	Enquiries::schema();
+}
+verify( array() === GHL_API::$calls, 'with the flag saved, setup makes no requests at all' );
+
+// Checking again (admin button) finds everything and creates nothing.
+$setup();
+GHL_API::$answers['GET /objects/'] = (object) array( 'objects' => array( (object) array( 'key' => Enquiries::OBJECT_KEY, 'id' => 'OBJ1' ) ) );
+GHL_API::$answers['GET /custom-fields/object-key/custom_objects.enquiry'] = (object) array(
+	'fields' => array_map( static fn( $key ) => (object) array( 'fieldKey' => 'custom_objects.enquiry.' . $key ), array( 'email', 'whatsapp', 'country', 'experience', 'goal', 'course', 'question', 'page', 'submitted_at', 'wp_id' ) ),
+	'folders' => array( (object) array( 'id' => 'FOLDER1' ) ),
+);
+GHL_API::$answers['GET /associations/'] = (object) array( 'associations' => array( (object) array( 'key' => Enquiries::ASSOCIATION_KEY, 'id' => 'ASSOC1' ) ) );
+verify( is_array( Enquiries::schema( true ) ), 'check again succeeds' );
+verify( 0 === GHL_API::count( 'POST /objects/' ) + GHL_API::count( 'POST /custom-fields/' ) + GHL_API::count( 'POST /custom-fields/folder' ) + GHL_API::count( 'POST /associations/' ), 'check again creates nothing that exists' );
+
+// An object made by hand in HighLevel with the same key is reused; only missing fields are added.
+$options = array();
+GHL_API::$calls = array();
+GHL_API::$answers['GET /custom-fields/object-key/custom_objects.enquiry'] = (object) array(
+	'fields' => array( (object) array( 'fieldKey' => 'custom_objects.enquiry.email' ) ),
+	'folders' => array( (object) array( 'id' => 'FOLDER9' ) ),
+);
+verify( is_array( Enquiries::schema() ), 'setup with an existing object' );
+verify( 0 === GHL_API::count( 'POST /objects/' ), 'existing object reused' );
+verify( 9 === GHL_API::count( 'POST /custom-fields/' ), 'only the nine missing fields are added' );
+verify( 'FOLDER9' === GHL_API::$calls[2][1]['parentId'], 'existing folder reused' );
+
+// A different location sets up again; a failure saves no flag.
+$options = array();
+$setup();
+GHL_API::$answers['POST /associations/'] = 'http_403';
+verify( 'http_403' === Enquiries::schema(), 'setup failure is reported' );
+verify( ! isset( $options['oac_enquiry_schema'] ), 'no flag saved after a failure' );
+$wpdb->held = true;
+verify( 'conflict' === Enquiries::schema(), 'a setup already running is not repeated' );
+$wpdb->held = false;
+
+// --- Sending
+$options = array();
+$setup();
+$contact_calls = array();
+GHL_API::$answers += array();
+GHL_API::$answers['GET /contacts/search/duplicate'] = (object) array( 'contact' => null );
+GHL_API::$answers['POST /contacts/'] = array( 'http_400', (object) array( 'contact' => (object) array( 'id' => 'CON1' ) ) );
+GHL_API::$answers['POST /objects/custom_objects.enquiry/records'] = (object) array( 'record' => (object) array( 'id' => 'REC1' ) );
+GHL_API::$answers['POST /associations/relations'] = array( 'transport', (object) array( 'id' => 'REL1' ) );
+$meta[7] = array( '_oac_enquiry' => $data + array( 'page' => 'https://example.com/', 'submitted_at' => '2026-12-24T10:00:00+00:00' ), '_oac_ghl_status' => 'pending', '_oac_ghl_attempts' => 0 );
+
+verify( 'transport' === Enquiries::send( 7 ), 'first attempt fails at the link step' );
+verify( 'failed' === $meta[7]['_oac_ghl_status'] && 'CON1' === $meta[7]['_oac_ghl_contact'] && 'REC1' === $meta[7]['_oac_ghl_record'], 'finished steps are saved' );
+verify( 1 === count( $events ) && 'oac_enquiry_send' === $events[0][1] && $events[0][0] >= time() + 299, 'a retry is scheduled in 5 minutes' );
+$creates = array_values( array_filter( GHL_API::$calls, static fn( $call ) => 'POST /contacts/' === $call[0] ) );
+verify( 2 === count( $creates ) && '+919876543210' === $creates[0][1]['phone'] && ! isset( $creates[1][1]['phone'] ), 'a refused phone is dropped, email kept' );
+verify( array( 'locationId', 'name', 'email' ) === array_keys( $creates[1][1] ), 'new contact holds only name and email (and phone)' );
+$record = array_values( array_filter( GHL_API::$calls, static fn( $call ) => 'POST /objects/custom_objects.enquiry/records' === $call[0] ) )[0][1];
+verify( 'Asha Rao' === $record['properties']['name'] && 'Professional practice' === $record['properties']['goal'] && '7' === $record['properties']['wp_id'], 'record carries the answers' );
+verify( ! isset( $record['properties']['nothing'] ) && 'LOC1' === $record['locationId'], 'record body is scoped to the location' );
+
+GHL_API::$calls = array();
+verify( 'sent' === Enquiries::send( 7 ), 'retry completes' );
+verify( 0 === GHL_API::count( 'POST /contacts/' ) && 0 === GHL_API::count( 'POST /objects/custom_objects.enquiry/records' ), 'retry does not repeat finished steps' );
+$relation = GHL_API::$calls[0][1];
+verify( 'ASSOC1' === $relation['associationId'] && 'REC1' === $relation['firstRecordId'] && 'CON1' === $relation['secondRecordId'], 'record is linked to the contact' );
+verify( 'sent' === $meta[7]['_oac_ghl_status'] && ! isset( $meta[7]['_oac_ghl_error'] ), 'status is sent' );
+GHL_API::$calls = array();
+verify( 'sent' === Enquiries::send( 7 ) && array() === GHL_API::$calls, 'a sent enquiry is never sent twice' );
+
+// An existing contact is used as it is: nothing is written to it.
+$meta[8] = array( '_oac_enquiry' => $data, '_oac_ghl_status' => 'pending', '_oac_ghl_attempts' => 0 );
+GHL_API::$calls = array();
+GHL_API::$answers['GET /contacts/search/duplicate'] = (object) array( 'contact' => (object) array( 'id' => 'OLD1' ) );
+GHL_API::$answers['POST /associations/relations'] = (object) array();
+verify( 'sent' === Enquiries::send( 8 ) && 'OLD1' === $meta[8]['_oac_ghl_contact'], 'existing contact reused' );
+verify( 0 === GHL_API::count( 'POST /contacts/' ), 'existing contact is not changed' );
+
+// A deleted object in HighLevel clears the flag, so the next try sets up again.
+$meta[9] = array( '_oac_enquiry' => $data, '_oac_ghl_status' => 'pending', '_oac_ghl_attempts' => 0 );
+GHL_API::$answers['POST /objects/custom_objects.enquiry/records'] = 'http_404';
+verify( 'http_404' === Enquiries::send( 9 ) && ! isset( $options['oac_enquiry_schema'] ), 'record 404 clears the flag' );
+
+// Configuration problems are not retried on a timer; too many attempts stop the retries.
+$events = array();
+Config::$location = '';
+verify( 'invalid' === Enquiries::send( 9 ) && array() === $events, 'no timer retry without a location' );
+Config::$location = 'LOC1';
+$meta[9]['_oac_ghl_attempts'] = 7;
+$setup();
+GHL_API::$answers['POST /associations/'] = 'transport';
+verify( 'transport' === Enquiries::send( 9 ) && 'stopped' === $meta[9]['_oac_ghl_status'] && array() === $events, 'retries stop after eight attempts' );
+
+echo "PASS: $checks enquiry checks.\n";

@@ -70,6 +70,17 @@ final class Config {
 		return null;
 	}
 
+	/**
+	 * Website enquiries reach HighLevel from a site request, from WP-Cron or from WP-CLI
+	 * (server cron), always in an allowed environment on the site's own HTTPS host.
+	 */
+	public static function enquiry_context(): bool {
+		if ( 'cli' === PHP_SAPI ) {
+			return defined( 'WP_CLI' ) && true === WP_CLI && self::cli_configuration_valid();
+		}
+		return self::active() || ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() && self::cli_configuration_valid() );
+	}
+
 	private static function enrolment_flags_enabled(): bool {
 		return defined( 'OAC_COMMERCE_ENROLMENT_ENABLED' ) && true === OAC_COMMERCE_ENROLMENT_ENABLED
 			&& defined( 'OAC_COMMERCE_ENROLMENT_START_AT' ) && is_string( OAC_COMMERCE_ENROLMENT_START_AT )

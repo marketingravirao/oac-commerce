@@ -122,6 +122,15 @@ final class GHL_API {
 		return self::request( $path, $version, $method, $body, true );
 	}
 
+	// Website enquiries (class-enquiries.php). Only that class constructs paths.
+	public static function enquiry_request( string $path, string $method, array $body = array() ) {
+		if ( ! Config::enquiry_context() || ! in_array( $method, array( 'GET', 'POST' ), true )
+			|| 0 !== strpos( $path, '/' ) || false !== strpos( $path, '..' ) ) {
+			return 'blocked';
+		}
+		return self::request( $path, self::LOCATION_VERSION, $method, $body, true, true );
+	}
+
 	public static function checkout_payment_status( array $session, string $email ): array {
 		if ( ! Config::active() || ! is_email( $email ) || ! self::valid_checkout_session_items( $session ) ) {
 			return array( 'status' => 'review' );
@@ -465,8 +474,8 @@ final class GHL_API {
 		return self::request( $path, $version, 'GET', array(), $processing_read );
 	}
 
-	private static function request( string $path, string $version, string $method, array $body = array(), bool $processing = false ) {
-		$environment_allowed = $processing ? Config::enrolment_processing() : Config::active();
+	private static function request( string $path, string $version, string $method, array $body = array(), bool $processing = false, bool $enquiry = false ) {
+		$environment_allowed = $enquiry ? Config::enquiry_context() : ( $processing ? Config::enrolment_processing() : Config::active() );
 		if ( ! $environment_allowed ) {
 			return 'blocked';
 		}
@@ -485,7 +494,7 @@ final class GHL_API {
 					'timeout'             => 10,
 					'redirection'         => 0,
 					'sslverify'           => true,
-					'limit_response_size' => self::LOCATION_VERSION === $version ? 262144 : 2097152,
+					'limit_response_size' => self::LOCATION_VERSION === $version && ! $enquiry ? 262144 : 2097152,
 					'headers'             => array(
 						'Authorization' => 'Bearer ' . $token,
 						'Accept'        => 'application/json',
