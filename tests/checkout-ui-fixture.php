@@ -10,7 +10,7 @@ namespace {
 	}
 	function rest_url( $path ) { return 'https://onlineastrologyclasses.com/wp-json/' . $path; }
 	function wp_create_nonce( $action ) { return 'fixture'; }
-	function wp_login_url( $to ) { return '/login/'; }
+	function add_query_arg( $key, $value, $url ) { return $url . '?' . $key . '=' . $value; }
 	function get_permalink() { return '/checkout/'; }
 	function plugin_dir_path( $file ) { return dirname( __DIR__ ) . '/'; }
 	function plugin_dir_url( $file ) { return '/'; }

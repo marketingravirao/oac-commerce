@@ -127,7 +127,7 @@ final class Checkout {
 		}
 		self::enqueue_assets();
 		if ( ! is_user_logged_in() || ! Account::customer( wp_get_current_user() ) ) {
-			return '<section class="oac-checkout">' . self::steps( 2 ) . '<div class="oac-checkout-panel"><h2>Sign in to continue</h2><p>Sign in with the student account you used for this purchase.</p><div class="oac-checkout-actions"><a class="oac-checkout-button" href="' . esc_url( wp_login_url( get_permalink() ) ) . '">Sign in</a><a href="' . esc_url( home_url( '/cart/' ) ) . '">Return to cart</a></div></div></section>';
+			return '<section class="oac-checkout">' . self::steps( 2 ) . '<div class="oac-checkout-panel"><h2>Sign in to continue</h2><p>Sign in with the student account you used for this purchase.</p><div class="oac-checkout-actions"><a class="oac-checkout-button" href="' . esc_url( add_query_arg( 'redirect_to', rawurlencode( get_permalink() ), home_url( '/login/' ) ) ) . '">Sign in</a><a href="' . esc_url( home_url( '/cart/' ) ) . '">Return to cart</a></div></div></section>';
 		}
 		$checkout_url = Config::checkout_url();
 		$origin = Config::checkout_origin();
@@ -156,7 +156,7 @@ final class Checkout {
 		$my_courses = home_url( '/my-courses/' );
 		$support = home_url( '/contact-us/' );
 		if ( ! is_user_logged_in() || ! Account::customer( wp_get_current_user() ) ) {
-			return '<section class="oac-confirmation">' . self::steps( 3 ) . '<div class="oac-checkout-panel"><h2>Sign in to see your order</h2><p>Sign in with the student account used at checkout to view your payment and course access status.</p><div class="oac-checkout-actions"><a class="oac-checkout-button" href="' . esc_url( wp_login_url( get_permalink() ) ) . '">Sign in</a><a href="' . esc_url( $support ) . '">Contact support</a></div></div></section>';
+			return '<section class="oac-confirmation">' . self::steps( 3 ) . '<div class="oac-checkout-panel"><h2>Sign in to see your order</h2><p>Sign in with the student account used at checkout to view your payment and course access status.</p><div class="oac-checkout-actions"><a class="oac-checkout-button" href="' . esc_url( add_query_arg( 'redirect_to', rawurlencode( get_permalink() ), home_url( '/login/' ) ) ) . '">Sign in</a><a href="' . esc_url( $support ) . '">Contact support</a></div></div></section>';
 		}
 		return '<section class="oac-confirmation" data-oac-order-confirmation data-status-url="' . esc_attr( rest_url( Rest::NS . '/checkout/status' ) )
 			. '" data-nonce="' . esc_attr( wp_create_nonce( 'wp_rest' ) ) . '" data-my-courses-url="' . esc_attr( $my_courses )
