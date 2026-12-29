@@ -180,6 +180,13 @@
 }
 #oac-admin .btn.danger {
 	background: #ad2435;
+	border-color: #ad2435;
+	color: #fff;
+}
+#oac-admin .btn.danger:hover:not(:disabled) {
+	background: #8f1c2b;
+	border-color: #8f1c2b;
+	color: #fff;
 }
 #oac-admin button:disabled {
 	opacity: 0.5;
