@@ -82,7 +82,7 @@ Admin::enqueue( 'screen_oac-dashboard' );
 verify( 1 === count( $scripts ) && 1 === count( $styles ) && false === strpos( $inline, $credential ), 'scoped assets' );
 verify( isset( $routes['POST /webhooks/payment'] ), 'server webhook registered' );
 unset( $routes['POST /webhooks/payment'] );
-verify( 17 === count( $routes ), 'admin routes include safe enrolment retry, reprocess, delete and tag-repair endpoints' );
+verify( 18 === count( $routes ), 'admin routes include safe enrolment retry, reprocess, single and bulk delete and tag-repair endpoints' );
 foreach ( $routes as $route => $definition ) {
 	$user = 0;
 	verify( status_is( send_request( $route ), 401 ), 'guest ' . $route );
@@ -103,6 +103,7 @@ foreach ( $routes as $route => $definition ) {
 verify( status_is( send_request( 'POST /diagnostics/enrolments/{id}/reprocess', revision_body() ), 400 ), 'quarantined reprocess requires explicit confirmation' );
 verify( status_is( send_request( 'POST /diagnostics/enrolments/{id}/repair-tags', revision_body() ), 400 ), 'tag repair requires explicit confirmation' );
 verify( status_is( send_request( 'POST /diagnostics/enrolments/{id}/delete', revision_body() ), 400 ), 'deleting an order requires explicit confirmation' );
+verify( status_is( send_request( 'POST /diagnostics/enrolments/delete', revision_body() ), 400 ), 'bulk deleting orders requires explicit confirmation and IDs' );
 $before = $requests;
 $overview = send_request( 'GET /overview' );
 verify( null === $overview['status']['connection'] && 4 === $overview['total'] && $before === $requests, 'untested, passive dashboard' );

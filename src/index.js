@@ -139,6 +139,11 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 	const [reprocessing, setReprocessing] = useState('');
 	const [tagRepairing, setTagRepairing] = useState('');
 	const [deleting, setDeleting] = useState('');
+	const [picked, tickOrders] = useState([]); // Orders ticked for "Delete selected".
+	const [bulkConfirm, setBulkConfirm] = useState(false);
+	const deletableIds = (hook.jobs || []).filter((job) => job.deletable).map((job) => job.id);
+	const ticked = picked.filter((id) => deletableIds.includes(id)); // Drops orders already deleted.
+	const allTicked = deletableIds.length > 0 && ticked.length === deletableIds.length;
 	const event = hook.events.find((item) => item.id === selected) || hook.events[0];
 	const json = event ? JSON.stringify(event, null, 2) : '';
 	async function copy(text) {
@@ -206,8 +211,57 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 								{hook.jobs.filter(needsAttention).length > 0 && ' · ' + hook.jobs.filter(needsAttention).length + ' need attention'}
 							</span>
 						</summary>
+						{deletableIds.length > 0 && (
+							<div className="line enrolment-bulk">
+								<label>
+									<input
+										type="checkbox"
+										checked={allTicked}
+										onChange={(e) => tickOrders(e.target.checked ? deletableIds : [])}
+									/>
+									Select all finished orders
+								</label>
+								{ticked.length > 0 && (bulkConfirm ? (
+									<div className="reprocess-confirmation">
+										<p>Delete {ticked.length} {ticked.length === 1 ? 'order' : 'orders'} from this list? They are not processed again: a repeated payment webhook or the missed-payment check will still treat them as handled. Nothing changes in HighLevel.</p>
+										<div className="line">
+											<Button isDestructive disabled={busy} onClick={async () => {
+												const deleted = await run(
+													'diagnostics/enrolments/delete',
+													'POST',
+													{ ids: ticked, confirmed: true },
+													ticked.length + (ticked.length === 1 ? ' order' : ' orders') + ' deleted from Diagnostics.',
+												);
+												if (deleted) {
+													tickOrders([]);
+													setBulkConfirm(false);
+												}
+											}}><Trash2 aria-hidden="true" />Confirm delete</Button>
+											<Button disabled={busy} onClick={() => setBulkConfirm(false)}>Cancel</Button>
+										</div>
+									</div>
+								) : (
+									<>
+										<span className="enrolment-count">{ticked.length} selected</span>
+										<Button onClick={() => tickOrders([])}>Clear</Button>
+										<Button isDestructive disabled={busy} onClick={() => setBulkConfirm(true)}>
+											<Trash2 aria-hidden="true" />Delete selected
+										</Button>
+									</>
+								))}
+							</div>
+						)}
 						{hook.jobs.map((job) => (
-							<details key={job.id} className="cardBox enrolment-job" open={needsAttention(job)}>
+							<div key={job.id} className="enrolment-row">
+							{job.deletable ? (
+								<input
+									type="checkbox"
+									aria-label={'Select order ' + job.order_id}
+									checked={ticked.includes(job.id)}
+									onChange={(e) => tickOrders(e.target.checked ? [...ticked, job.id] : ticked.filter((id) => id !== job.id))}
+								/>
+							) : <span aria-hidden="true" />}
+							<details className="cardBox enrolment-job" open={needsAttention(job)}>
 								<summary>
 									<Activity aria-hidden="true" />
 									<strong>Order {job.order_id}</strong>
@@ -314,6 +368,7 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 									</Button>
 								))}
 							</details>
+							</div>
 						))}
 					</details>
 				)}

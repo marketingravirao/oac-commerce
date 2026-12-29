@@ -1441,6 +1441,26 @@ final class Enrolment_Processor {
 					: new \WP_Error( 'oac_delete_blocked', 'Only orders that have finished processing can be deleted.', array( 'status' => 409 ) );
 			},
 		) );
+		register_rest_route( Rest::NS, '/diagnostics/enrolments/delete', array(
+			'methods' => 'POST', 'permission_callback' => array( Rest::class, 'permission' ),
+			'callback' => static function ( $request ) {
+				$body = $request->get_json_params();
+				$ids = is_array( $body ) && is_array( $body['ids'] ?? null ) ? array_values( array_unique( $body['ids'] ) ) : array();
+				if ( ! is_array( $body ) || array_diff( array_keys( $body ), array( 'revision', 'confirmed', 'ids' ) )
+					|| ! is_string( $body['revision'] ?? null ) || ! hash_equals( Operations::revision(), $body['revision'] )
+					|| true !== ( $body['confirmed'] ?? null ) || ! $ids || count( $ids ) > 200 ) {
+					return new \WP_Error( 'oac_delete_confirmation', 'Choose the orders and confirm deleting them from Diagnostics.', array( 'status' => 400 ) );
+				}
+				$deleted = 0;
+				foreach ( $ids as $id ) {
+					$deleted += is_string( $id ) && self::hide( $id, (int) get_current_user_id() ) ? 1 : 0;
+				}
+				if ( 0 === $deleted ) {
+					return new \WP_Error( 'oac_delete_blocked', 'None of these orders could be deleted. Only orders that have finished processing can be.', array( 'status' => 409 ) );
+				}
+				return array( 'result' => 'deleted', 'count' => $deleted, 'skipped' => count( $ids ) - $deleted );
+			},
+		) );
 		register_rest_route( Rest::NS, '/diagnostics/enrolments/(?P<id>[a-f0-9]{32})/repair-tags', array(
 			'methods' => 'POST', 'permission_callback' => array( Rest::class, 'permission' ),
 			'callback' => static function ( $request ) {

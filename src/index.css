@@ -716,3 +716,38 @@
 	outline-offset: 2px;
 	border-radius: 4px;
 }
+
+/* Diagnostics: tick boxes and "Delete selected" for enrolment orders. */
+#oac-admin .enrolment-bulk {
+	gap: 10px;
+	padding: 4px 0 2px;
+}
+#oac-admin .enrolment-bulk label {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	font: 600 13px system-ui;
+	color: var(--ink);
+	cursor: pointer;
+}
+#oac-admin .enrolment-bulk .enrolment-count {
+	margin-left: auto;
+}
+#oac-admin .enrolment-bulk .reprocess-confirmation {
+	flex-basis: 100%;
+}
+#oac-admin .enrolment-row {
+	display: grid;
+	grid-template-columns: 22px minmax(0, 1fr);
+	align-items: start;
+	gap: 8px;
+}
+#oac-admin .enrolment-row > input[type='checkbox'] {
+	margin: 24px 0 0;
+}
+#oac-admin :is(.enrolment-row, .enrolment-bulk) input[type='checkbox'] {
+	width: 16px;
+	height: 16px;
+	accent-color: var(--accent);
+	cursor: pointer;
+}
