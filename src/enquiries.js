@@ -245,7 +245,7 @@ export default function Enquiries({ data, run, busy }) {
 					: 'Save the location ID under Settings first. Enquiries are kept here meanwhile.'}
 			</p>
 			<form
-				className="line"
+				className="oac-enquiry-email"
 				onSubmit={(e) => {
 					e.preventDefault();
 					run('enquiries/email', 'POST', { to }, 'Enquiries will be emailed to ' + to.trim() + '.');
@@ -260,7 +260,7 @@ export default function Enquiries({ data, run, busy }) {
 					onChange={(e) => setTo(e.target.value)}
 					aria-describedby="oac-enquiry-email-help"
 				/>
-				<Button type="submit" disabled={busy || !to.trim() || to.trim() === data.email}>
+				<Button type="submit" variant="primary" disabled={busy || !to.trim() || to.trim() === data.email}>
 					Save
 				</Button>
 				<small id="oac-enquiry-email-help">Up to 5 addresses, separated by commas. Replies go to the sender.</small>

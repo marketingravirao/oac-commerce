@@ -89,7 +89,11 @@ function is_email( $value ) { return false !== filter_var( $value, FILTER_VALIDA
 $mails = array();
 $mail_result = true;
 function wp_mail( $to, $subject, $body, $headers ) { $GLOBALS['mails'][] = array( $to, $subject, $body, $headers ); return $GLOBALS['mail_result']; }
-function wp_date( $format, $time ) { return gmdate( $format, $time ); }
+function esc_html( $value ) { return htmlspecialchars( (string) $value, ENT_QUOTES ); }
+function esc_url( $value ) { return htmlspecialchars( (string) $value, ENT_QUOTES ); }
+$hooks = array();
+function add_action( $hook, $callback ) { $GLOBALS['hooks'][ $hook ] = $callback; }
+function remove_action( $hook ) { unset( $GLOBALS['hooks'][ $hook ] ); }
 function admin_url( $path ) { return 'https://example.com/wp-admin/' . $path; }
 
 require dirname( __DIR__ ) . '/includes/class-enquiries.php';
@@ -294,11 +298,17 @@ $meta[20] = array( '_oac_enquiry' => array(
 	'topic' => 'Choosing a course', 'experience' => 'None yet', 'goal' => 'Not sure yet', 'course' => 'Other',
 	'question' => "Where do I start?\nThanks", 'page' => 'https://example.com/contact-us/', 'submitted_at' => '2026-12-29T06:00:00+00:00',
 ) );
-[ $subject, $body, $headers ] = Enquiries::message( 20 );
+[ $subject, $html, $headers, $text ] = Enquiries::message( 20 );
 verify( 'Website enquiry (Contact page): Asha Rao' === $subject, 'subject names the form and the sender' );
-verify( array( 'Reply-To: asha@example.com' ) === $headers, 'replies go to the sender' );
-verify( false !== strpos( $body, "Question is about: Choosing a course\n" ) && false !== strpos( $body, "Question:\nWhere do I start?\nThanks" ), 'body has the answers and the question' );
-verify( false === strpos( $body, 'WhatsApp:' ) && false === strpos( $body, 'wp_id' ), 'empty and internal fields are left out' );
+verify( array( 'Content-Type: text/html; charset=UTF-8', 'Reply-To: asha@example.com' ) === $headers, 'HTML email; replies go to the sender' );
+verify( false !== strpos( $text, "Question is about: Choosing a course\n" ) && false !== strpos( $text, "Question:\nWhere do I start?\nThanks" ), 'text version has the answers and the question' );
+verify( false !== strpos( $html, '>Choosing a course</td>' ) && false !== strpos( $html, "Where do I start?<br />\nThanks" ), 'HTML table has the answers and the question' );
+verify( false !== strpos( $text, 'Received: 29 December 2026, 11:30 AM IST' ), 'time is shown in India time' );
+verify( false === strpos( $text, 'WhatsApp:' ) && false === strpos( $html, 'wa.me' ) && false === strpos( $text, 'wp_id' ), 'empty and internal fields are left out' );
+$meta[23] = array( '_oac_enquiry' => array( 'name' => '<b>Eve</b>', 'email' => 'eve@example.com', 'whatsapp' => '+91 98765 43210', 'question' => '<script>x</script>' ) );
+[ , $html ] = Enquiries::message( 23 );
+verify( false === strpos( $html, '<b>Eve' ) && false === strpos( $html, '<script>' ), 'answers are escaped in the HTML' );
+verify( false !== strpos( $html, 'https://wa.me/919876543210' ), 'a WhatsApp number links to WhatsApp' );
 
 $mails = array();
 $mail_result = true;

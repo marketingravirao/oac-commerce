@@ -563,3 +563,49 @@
 #oac-admin .oac-zoom-steps a { display: inline; padding: 0; border: 0; text-decoration: underline; text-underline-offset: 3px; }
 #oac-admin .cardBox input[type='checkbox'] { min-height: 0; padding: 0; box-shadow: none; }
 #oac-admin .components-notice__content a { display: inline; padding: 0; border: 0; text-decoration: underline; text-underline-offset: 3px; }
+
+/* Enquiries: "Email every enquiry to" (a compact row, not the full-width form grid). */
+#oac-admin form.oac-enquiry-email {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+	margin: 4px 0 18px;
+	padding: 14px 16px;
+	background: #fff;
+	border: 1px solid #e3e8f0;
+	border-radius: 10px;
+}
+#oac-admin .oac-enquiry-email label {
+	font: 600 13px system-ui;
+	color: var(--ink);
+}
+#oac-admin .oac-enquiry-email input {
+	flex: 1 1 280px;
+	max-width: 460px;
+	min-height: 36px;
+	margin: 0;
+	padding: 6px 12px;
+	border: 1px solid #d4dbe6;
+	border-radius: 8px;
+	box-shadow: 0 1px 2px #1526450b;
+	font: 400 13px system-ui;
+	color: var(--ink);
+}
+#oac-admin .oac-enquiry-email input:focus {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 3px #4842cc22;
+	outline: 0;
+}
+#oac-admin .oac-enquiry-email .btn {
+	flex: 0 0 auto;
+	justify-content: center;
+	min-width: 84px;
+}
+#oac-admin .oac-enquiry-email .btn:disabled {
+	opacity: 0.5;
+	cursor: not-allowed;
+}
+#oac-admin .oac-enquiry-email small {
+	flex-basis: 100%;
+}

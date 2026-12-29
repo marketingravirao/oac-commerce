@@ -663,34 +663,102 @@ final class Enquiries {
 		return true;
 	}
 
-	/** The email for one enquiry: array( subject, body, headers ), or null. */
+	/**
+	 * The email for one enquiry: array( subject, HTML body, headers, plain-text body ), or null.
+	 * The HTML uses tables and inline styles only, so it holds together in Gmail and Outlook.
+	 */
 	public static function message( int $post_id ): ?array {
 		$data = get_post_meta( $post_id, '_oac_enquiry', true );
 		if ( ! is_array( $data ) || ! is_string( $data['email'] ?? null ) || ! is_email( $data['email'] ) ) {
 			return null;
 		}
 		$name = (string) ( $data['name'] ?? '' );
+		$email = $data['email'];
 		$form = (string) ( $data['form'] ?? '' );
-		$lines = array( 'Name: ' . $name );
+		$question = trim( (string) ( $data['question'] ?? '' ) );
+		$admin = admin_url( 'admin.php?page=oac-enquiries' );
+		// The team works in India time; the site clock is UTC.
+		$time = strtotime( (string) ( $data['submitted_at'] ?? '' ) );
+		$received = $time ? ( new \DateTimeImmutable( '@' . $time ) )->setTimezone( new \DateTimeZone( 'Asia/Kolkata' ) )->format( 'j F Y, g:i A' ) . ' IST' : '';
+		$phone = preg_replace( '/\D/', '', (string) ( $data['whatsapp'] ?? '' ) );
+
+		// Rows of the details table: label => array( text, link or '' ).
+		$rows = array( 'Email' => array( $email, 'mailto:' . $email ) );
 		foreach ( self::FIELDS as $key => [ $label ] ) {
 			$value = (string) ( $data[ $key ] ?? '' );
-			if ( '' !== $value && ! in_array( $key, array( 'question', 'submitted_at', 'wp_id' ), true ) ) {
-				$lines[] = $label . ': ' . $value;
+			if ( '' === $value || in_array( $key, array( 'email', 'form', 'question', 'submitted_at', 'wp_id' ), true ) ) {
+				continue;
 			}
+			$link = 'whatsapp' === $key && '' !== $phone ? 'https://wa.me/' . $phone : ( 'page' === $key ? $value : '' );
+			$rows[ $label ] = array( $value, $link );
 		}
-		$time = strtotime( (string) ( $data['submitted_at'] ?? '' ) );
-		if ( $time ) {
-			$lines[] = 'Received: ' . wp_date( 'j F Y, H:i', $time );
+		if ( '' !== $received ) {
+			$rows['Received'] = array( $received, '' );
 		}
-		$question = trim( (string) ( $data['question'] ?? '' ) );
-		$body = "A new enquiry from the website.\n\n" . implode( "\n", $lines )
-			. "\n\nQuestion:\n" . ( '' === $question ? '(none)' : $question )
-			. "\n\nReply to this email to answer " . $name . ' at ' . $data['email'] . '.'
-			. "\nAll enquiries: " . admin_url( 'admin.php?page=oac-enquiries' ) . "\n";
+
+		$text = "A new enquiry from the website.\n\nName: " . $name . ( '' === $form ? '' : "\nForm: " . $form );
+		foreach ( $rows as $label => [ $value ] ) {
+			$text .= "\n" . $label . ': ' . $value;
+		}
+		$text .= "\n\nQuestion:\n" . ( '' === $question ? '(none)' : $question )
+			. "\n\nReply to this email to answer " . $name . ' at ' . $email . '.'
+			. "\nAll enquiries: " . $admin . "\n";
+
+		$font = "font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;";
+		$serif = 'font-family:Georgia,\'Times New Roman\',serif;';
+		$link_style = 'color:#111833;text-decoration:underline;text-decoration-color:#B08A45;';
+		$cells = '';
+		foreach ( $rows as $label => [ $value, $link ] ) {
+			$shown = '' === $link ? esc_html( $value ) : '<a href="' . esc_url( $link ) . '" style="' . $link_style . '">' . esc_html( $value ) . '</a>';
+			$cells .= '<tr>'
+				. '<td style="' . $font . 'padding:11px 16px;border-bottom:1px solid #EAE4D8;width:38%;vertical-align:top;font-size:13px;color:#6B6E80;">' . esc_html( $label ) . '</td>'
+				. '<td style="' . $font . 'padding:11px 16px;border-bottom:1px solid #EAE4D8;vertical-align:top;font-size:15px;color:#111833;word-break:break-word;">' . $shown . '</td>'
+				. '</tr>';
+		}
+		$button = static function ( $href, $label, $dark ) use ( $font ) {
+			// Inline blocks, so the buttons wrap onto a new line on a narrow phone.
+			return '<a href="' . esc_url( $href ) . '" style="' . $font . 'display:inline-block;margin:0 8px 10px 0;padding:12px 20px;border:1px solid #B08A45;border-radius:2px;font-size:14px;font-weight:600;white-space:nowrap;text-decoration:none;'
+				. ( $dark ? 'background:#111833;color:#ECE8E1;' : 'background:#FFFFFF;color:#111833;' ) . '">' . esc_html( $label ) . '</a> ';
+		};
+		$subject = 'Website enquiry' . ( '' === $form ? '' : ' (' . $form . ')' ) . ': ' . $name;
+		$html = '<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width"><title>' . esc_html( $subject ) . '</title></head>'
+			. '<body style="margin:0;padding:0;background:#ECE8E1;">'
+			. '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#ECE8E1;"><tr><td align="center" style="padding:24px 8px;">'
+			. '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:620px;background:#FFFFFF;border:1px solid #B08A45;">'
+			// Header: night blue with the sender and the form.
+			. '<tr><td style="background:#111833;padding:24px 22px 20px;">'
+			. '<div style="' . $font . 'font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#D7B46C;">Website enquiry' . ( '' === $form ? '' : ' &middot; ' . esc_html( $form ) ) . '</div>'
+			. '<div style="' . $serif . 'font-size:28px;line-height:1.2;color:#ECE8E1;padding-top:8px;">' . esc_html( $name ) . '</div>'
+			. ( '' === $received ? '' : '<div style="' . $font . 'font-size:13px;color:#C9C6CF;padding-top:6px;">' . esc_html( $received ) . '</div>' )
+			. '</td></tr>'
+			. '<tr><td style="height:4px;line-height:4px;font-size:0;background:#B08A45;">&nbsp;</td></tr>'
+			// The question first: it is what the team answers.
+			. '<tr><td style="padding:24px 22px 6px;">'
+			. '<div style="' . $font . 'font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#7A5A26;padding-bottom:10px;">Question</div>'
+			. '<div style="' . $font . 'background:#F6F2EA;border-left:3px solid #B08A45;padding:16px 18px;font-size:15px;line-height:1.6;color:#111833;">'
+			. ( '' === $question ? '<span style="color:#6B6E80;">No question written.</span>' : nl2br( esc_html( $question ) ) ) . '</div>'
+			. '</td></tr>'
+			// Details.
+			. '<tr><td style="padding:20px 22px 6px;">'
+			. '<div style="' . $font . 'font-size:11px;letter-spacing:2px;text-transform:uppercase;color:#7A5A26;padding-bottom:10px;">Details</div>'
+			. '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid #EAE4D8;border-bottom:0;">' . $cells . '</table>'
+			. '</td></tr>'
+			// Actions.
+			. '<tr><td style="padding:20px 22px 6px;">'
+			. $button( 'mailto:' . $email . '?subject=' . rawurlencode( 'Re: Your enquiry to Online Astrology Classes' ), 'Reply by email', true )
+			. ( '' === $phone ? '' : $button( 'https://wa.me/' . $phone, 'Open WhatsApp', false ) )
+			. $button( $admin, 'All enquiries', false )
+			. '</td></tr>'
+			. '<tr><td style="' . $font . 'padding:8px 22px 24px;font-size:12.5px;line-height:1.6;color:#6B6E80;">Pressing Reply answers ' . esc_html( $name ) . ' at ' . esc_html( $email ) . '. This enquiry is also saved in WordPress and in HighLevel.</td></tr>'
+			. '</table>'
+			. '<div style="' . $font . 'font-size:12px;color:#6B6E80;padding-top:14px;">Online Astrology Classes</div>'
+			. '</td></tr></table></body></html>';
+
 		return array(
-			'Website enquiry' . ( '' === $form ? '' : ' (' . $form . ')' ) . ': ' . $name,
-			$body,
-			array( 'Reply-To: ' . $data['email'] ),
+			$subject,
+			$html,
+			array( 'Content-Type: text/html; charset=UTF-8', 'Reply-To: ' . $email ),
+			$text,
 		);
 	}
 
@@ -704,8 +772,17 @@ final class Enquiries {
 			return false;
 		}
 		update_post_meta( $post_id, '_oac_email_tries', (int) get_post_meta( $post_id, '_oac_email_tries', true ) + 1 );
-		[ $subject, $body, $headers ] = $message;
-		$sent = (bool) wp_mail( self::recipients(), $subject, $body, $headers );
+		[ $subject, $html, $headers, $text ] = $message;
+		// The plain-text version goes along for mail apps that do not show HTML.
+		$alt = static function ( $mailer ) use ( $text ) {
+			$mailer->AltBody = $text; // phpcs:ignore WordPress.NamingConventions.ValidVariableName
+		};
+		add_action( 'phpmailer_init', $alt );
+		try {
+			$sent = (bool) wp_mail( self::recipients(), $subject, $html, $headers );
+		} finally {
+			remove_action( 'phpmailer_init', $alt );
+		}
 		update_post_meta( $post_id, '_oac_email_sent', $sent ? '1' : '0' );
 		return $sent;
 	}
