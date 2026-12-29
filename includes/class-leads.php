@@ -55,6 +55,32 @@ final class Leads {
 		}
 	}
 
+	/** The student is waiting to become a HighLevel contact (just registered, or the last try failed). */
+	public static function waiting( int $user_id ): bool {
+		return in_array( get_user_meta( $user_id, self::STATUS, true ), array( 'pending', 'failed' ), true );
+	}
+
+	/**
+	 * The email a HighLevel contact has now: lower case, '' when it has none, 'gone' when the
+	 * contact was deleted, null when HighLevel cannot answer.
+	 */
+	public static function contact_email( string $id ): ?string {
+		if ( ! preg_match( '/^[A-Za-z0-9_-]{6,80}$/D', $id ) ) {
+			return 'gone';
+		}
+		$found = GHL_API::lead_request( '/contacts/' . rawurlencode( $id ), 'GET' );
+		if ( in_array( $found, array( 'contact_not_found', 'http_404' ), true ) ) {
+			return 'gone';
+		}
+		$contact = is_object( $found ) && isset( $found->contact ) && is_object( $found->contact ) ? $found->contact : null;
+		$location = Config::ids()['location_id'];
+		if ( ! $contact || self::id( $contact ) !== $id || ( isset( $contact->locationId ) && $location !== $contact->locationId ) ) {
+			return null;
+		}
+		$email = is_string( $contact->email ?? null ) ? strtolower( trim( $contact->email ) ) : '';
+		return '' === $email || is_email( $email ) ? $email : null;
+	}
+
 	/** Send one student. Anything short of success is tried again later. */
 	public static function send( $user_id ): string {
 		$user_id = (int) $user_id;

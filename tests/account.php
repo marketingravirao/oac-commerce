@@ -131,7 +131,7 @@ $resolution = 'ambiguous';
 check( 'sent' === submit( 'send', $stranger )['message'], 'HighLevel unavailable: not turned away' );
 $resolution = 'new';
 $lookups = 0;
-check( 'sent' === submit( 'send', array( 'intent' => 'signin' ) )['message'] && 0 === $lookups, 'WordPress account: known without asking HighLevel' );
+check( 'not_found' === submit( 'send', array( 'intent' => 'signin' ) )['message'] && 1 === $lookups, 'WordPress account never in HighLevel: not found (tests/account-link.php covers linked accounts)' );
 $states = array();
 $lookups = 0;
 for ( $i = 0; $i < 35; $i++ ) { submit( 'send', $stranger ); }

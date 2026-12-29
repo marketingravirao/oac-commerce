@@ -115,11 +115,24 @@ final class Account {
 		if ( ! Verification::verify_challenge( $email, $code ) ) {
 			wp_send_json( array( 'status' => 401, 'error' => 'Invalid or expired verification code.' ), 401 );
 		}
+		$user = get_user_by( 'email', $email );
+		if ( $user && self::customer( $user ) ) {
+			// The team may have changed this student's email in HighLevel: the account follows it.
+			$link = self::follow_contact( $user );
+			if ( 'moved' === $link ) {
+				$user = false;
+			} elseif ( 'blocked' === $link ) {
+				wp_send_json( array( 'error' => 'We could not confirm your student record. Please try again later or contact support.' ), 409 );
+			}
+		}
 		$resolved = GHL_API::resolve_contact( $email );
 		if ( 'ambiguous' === $resolved['status'] ) {
 			wp_send_json( array( 'error' => 'We could not confirm your student record. Please try again later or contact support.' ), 409 );
 		}
-		$user = get_user_by( 'email', $email );
+		if ( ! $user && 'existing' === $resolved['status'] ) {
+			// A new email for a contact that already has an account: sign in to that account.
+			$user = self::linked_account( $resolved['id'], $email );
+		}
 		$new_customer = false;
 		if ( $user ) {
 			if ( ! self::customer( $user ) ) {
@@ -147,8 +160,10 @@ final class Account {
 
 		if ( 'existing' === $resolved['status'] ) {
 			update_user_meta( $user_id, 'oac_ghl_contact_id', $resolved['id'] );
-		} else {
-			delete_user_meta( $user_id, 'oac_ghl_contact_id' );
+		} elseif ( 'new' === $resolved['status'] && ! $new_customer && class_exists( Leads::class )
+			&& ! Leads::waiting( $user_id ) && Profile::complete( $user_id ) ) {
+			// Not in HighLevel any more: add the student back as a contact.
+			Leads::queue( $user_id );
 		}
 		update_user_meta( $user_id, 'oac_welcome_status', $new_customer ? 'new' : 'returning' );
 		self::secure_login( $user_id );
@@ -159,13 +174,16 @@ final class Account {
 	}
 
 	/**
-	 * A WordPress account or a HighLevel contact exists for this email.
+	 * This email belongs to a student: HighLevel has a contact with it, or its account is still linked to
+	 * a contact that has it, or the account has just registered and is waiting to reach HighLevel.
+	 * An account whose contact now has another email moves to that email and this one is not known.
 	 * When HighLevel cannot answer, or this address has looked up too many emails, it counts as known:
 	 * the normal code limits then apply and nobody is wrongly turned away.
 	 */
 	private static function known( string $email ): bool {
-		if ( get_user_by( 'email', $email ) ) {
-			return true;
+		$user = get_user_by( 'email', $email );
+		if ( $user && ! self::customer( $user ) ) {
+			return true; // Staff: refused after the code, as before.
 		}
 		$key = 'oac_lookup_' . hash( 'sha256', wp_salt( 'auth' ) . '|' . ( $_SERVER['REMOTE_ADDR'] ?? 'unknown' ) );
 		$times = array_filter( (array) get_transient( $key ), static function ( $t ) {
@@ -176,7 +194,77 @@ final class Account {
 		}
 		$times[] = time();
 		set_transient( $key, array_values( $times ), 3600 );
-		return 'new' !== ( GHL_API::resolve_contact( $email )['status'] ?? '' );
+
+		if ( $user ) {
+			$link = self::follow_contact( $user );
+			if ( in_array( $link, array( 'same', 'unknown' ), true ) ) {
+				return true;
+			}
+			if ( in_array( $link, array( 'moved', 'blocked' ), true ) ) {
+				return false;
+			}
+		}
+		$resolved = GHL_API::resolve_contact( $email );
+		if ( 'existing' === $resolved['status'] ) {
+			if ( $user ) {
+				update_user_meta( (int) $user->ID, 'oac_ghl_contact_id', $resolved['id'] );
+			}
+			return true;
+		}
+		if ( 'new' !== $resolved['status'] ) {
+			return true;
+		}
+		return $user && class_exists( Leads::class ) && Leads::waiting( (int) $user->ID );
+	}
+
+	/**
+	 * Compare an account with the HighLevel contact it is linked to.
+	 * same: the contact still has this email. unknown: HighLevel did not answer. unlinked: no contact saved.
+	 * gone: the contact was deleted (link removed). moved: the contact has a new email, and so has the account now.
+	 * blocked: the contact has a new email that another account already uses, or none.
+	 */
+	private static function follow_contact( $user ): string {
+		$user_id = (int) $user->ID;
+		$id = (string) get_user_meta( $user_id, 'oac_ghl_contact_id', true );
+		if ( '' === $id || ! class_exists( Leads::class ) ) {
+			return '' === $id ? 'unlinked' : 'unknown';
+		}
+		$now = Leads::contact_email( $id );
+		if ( null === $now ) {
+			return 'unknown';
+		}
+		if ( strtolower( trim( (string) $user->user_email ) ) === $now ) {
+			return 'same';
+		}
+		if ( 'gone' === $now ) {
+			delete_user_meta( $user_id, 'oac_ghl_contact_id' );
+			return 'gone';
+		}
+		if ( '' === $now || get_user_by( 'email', $now ) || ! self::change_email( $user_id, $now ) ) {
+			return 'blocked';
+		}
+		return 'moved';
+	}
+
+	/** The one student account linked to this contact, moved to the contact's (verified) email. */
+	private static function linked_account( string $contact_id, string $email ) {
+		$users = get_users( array(
+			'meta_key'   => 'oac_ghl_contact_id',
+			'meta_value' => $contact_id,
+			'number'     => 2,
+		) );
+		if ( 1 !== count( $users ) || ! self::customer( $users[0] ) || ! self::change_email( (int) $users[0]->ID, $email ) ) {
+			return false;
+		}
+		return get_userdata( (int) $users[0]->ID );
+	}
+
+	private static function change_email( int $user_id, string $email ): bool {
+		add_filter( 'send_email_change_email', '__return_false' );
+		$result = wp_update_user( array( 'ID' => $user_id, 'user_email' => $email ) );
+		remove_filter( 'send_email_change_email', '__return_false' );
+		delete_transient( 'oac_account_state_' . $user_id );
+		return ! is_wp_error( $result );
 	}
 
 	private static function secure_login( int $user_id ): void {
