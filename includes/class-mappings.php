@@ -42,7 +42,7 @@ final class Mappings {
 		}
 		// START.md section 4. No price snapshots or inferred CRM values.
 		$seeds = array(
-			array( 'predictive', 'Predictive Astrology', '6ae486440a61eed7ee4f28da', '6ae486440a61eed7ee4f28e2', 'cedc34b1-ae7f-49a6-86a7-0653b9768603', '0d522ef2-e794-4cdb-a6b4-08dc73b260bb', '' ),
+			array( 'predictive', 'Predictive Astrologer', '6ae486440a61eed7ee4f28da', '6ae486440a61eed7ee4f28e2', 'cedc34b1-ae7f-49a6-86a7-0653b9768603', '0d522ef2-e794-4cdb-a6b4-08dc73b260bb', '' ),
 			array( 'professional', 'Professional Astrologer', '6ae4920612b740aa9cb45ecf', '6ae4920612b740aa9cb45ed7', '7e27c34a-a61b-4461-a195-7da3d8d57f94', '7d604fb7-4116-419e-be7c-ad3d81df0f41', '' ),
 			array( 'master', 'Master of Astrology', '6ae49259e14442edb6ead49c', '6ae49259e14442edb6ead4a4', '30216d81-4fdb-40a2-855a-edf4992b348e', '33a769f2-8376-4df8-826f-f3fb91cb89e6', 'master_of_astrology' ),
 			array( 'guru', 'Guru of Astrology', '6ae4928562d254c91de9e540', '6ae4928562d254c91de9e548', 'ed7dd132-0055-457a-94d7-ac24dda93db7', '3f1f6753-e98e-446d-bb73-144c1bcaff87', '' ),
