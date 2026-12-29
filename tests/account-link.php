@@ -35,7 +35,7 @@ class GHL_API {
 		if ( ! isset( $GLOBALS['contacts'][ $id ] ) ) {
 			return 'contact_not_found';
 		}
-		return (object) array( 'contact' => (object) array( 'id' => $id, 'locationId' => 'loc123', 'email' => strtoupper( $GLOBALS['contacts'][ $id ] ) ) );
+		return (object) array( 'contact' => (object) ( array( 'id' => $id, 'locationId' => 'loc123', 'email' => strtoupper( $GLOBALS['contacts'][ $id ] ) ) + ( $GLOBALS['details'][ $id ] ?? array() ) ) );
 	}
 	public static function eligibility( $email, $keys ) { return array_fill_keys( $keys, 'eligible' ); }
 }
@@ -75,10 +75,13 @@ function wp_update_user( $data ) {
 		$GLOBALS['users'][ $data['ID'] ] = $data['user_email'];
 		$GLOBALS['notices_suppressed'] = ! empty( $GLOBALS['filters']['send_email_change_email'] );
 	}
+	if ( isset( $data['first_name'] ) ) {
+		$GLOBALS['meta'][ $data['ID'] ]['first_name'] = $data['first_name'];
+	}
 	return $data['ID'];
 }
 function wp_insert_user( $data ) {
-	$id = max( array_keys( $GLOBALS['users'] ) ) + 1;
+	$id = max( array_keys( $GLOBALS['users'] ) + array( 100 ) ) + 1;
 	$GLOBALS['users'][ $id ] = $data['user_email'];
 	return $id;
 }
@@ -141,6 +144,7 @@ function reset_world( array $users, array $contacts, array $meta = array() ): vo
 	$GLOBALS['scheduled'] = array();
 	$GLOBALS['signed'] = 0;
 	$GLOBALS['down'] = false;
+	$GLOBALS['details'] = array();
 }
 function signin( string $email ): ?string {
 	$_POST = array( 'op' => 'send', 'email' => $email, 'intent' => 'signin' );
@@ -221,5 +225,21 @@ check( 'sent' === signin( 'staff@oac.test' ) && array() === $reads && 403 === ve
 reset_world( array( 7 => 'student@oac.test' ), array() );
 check( 'not_found' === signin( 'nobody@oac.test' ) && ! $codes, 'unknown email: not found' );
 check( 'gone' === Leads::contact_email( '../x' ) && array() === $reads, 'contact ids validated before any request' );
+
+// 9. An existing HighLevel student signs in for the first time: details start from HighLevel.
+reset_world( array(), array( 'contact-ravi' => 'academic@oac.test' ) );
+$details = array( 'contact-ravi' => array( 'firstName' => 'Ravi', 'lastName' => 'Rao', 'phone' => '+91 98765 43210', 'country' => 'IN', 'state' => 'karnataka' ) );
+$done = verify( 'academic@oac.test' );
+$id = $signed;
+check( 'Ravi Rao' === $meta[ $id ]['first_name'] && '+919876543210' === $meta[ $id ]['oac_phone'] && 'IN' === $meta[ $id ]['oac_country'] && 'Karnataka' === $meta[ $id ]['oac_region'], 'name, phone, country and state copied from HighLevel' );
+check( ! isset( $meta[ $id ]['oac_terms_version'], $meta[ $id ]['oac_marketing_consent'] ) && false === $done->data['profile_complete'], 'terms and marketing are never accepted for the student' );
+reset_world( array( 7 => 'academic@oac.test' ), array( 'contact-ravi' => 'academic@oac.test' ), array( 7 => array( 'first_name' => 'R. Rao', 'oac_country' => 'GB' ) ) );
+$details = array( 'contact-ravi' => array( 'firstName' => 'Ravi', 'phone' => '98765 43210', 'country' => 'IN', 'state' => 'Atlantis' ) );
+verify( 'academic@oac.test' );
+check( 'R. Rao' === $meta[7]['first_name'] && 'GB' === $meta[7]['oac_country'] && ! isset( $meta[7]['oac_phone'], $meta[7]['oac_region'] ), 'saved details kept; invalid HighLevel values ignored' );
+reset_world( array(), array( 'contact-ravi' => 'academic@oac.test' ) );
+$details = array( 'contact-ravi' => array( 'firstName' => '<b>Ravi</b>', 'country' => 'XX', 'phone' => '12' ) );
+verify( 'academic@oac.test' );
+check( 'Ravi' === $meta[ $signed ]['first_name'] && ! isset( $meta[ $signed ]['oac_country'], $meta[ $signed ]['oac_phone'] ), 'HighLevel text cleaned, unknown country skipped' );
 
 echo "PASS: $checks account-link checks.\n";

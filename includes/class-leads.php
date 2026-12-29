@@ -65,6 +65,24 @@ final class Leads {
 	 * contact was deleted, null when HighLevel cannot answer.
 	 */
 	public static function contact_email( string $id ): ?string {
+		$contact = self::contact( $id );
+		if ( ! is_object( $contact ) ) {
+			return $contact;
+		}
+		$email = is_string( $contact->email ?? null ) ? strtolower( trim( $contact->email ) ) : '';
+		return '' === $email || is_email( $email ) ? $email : null;
+	}
+
+	/** Copy the contact's name, phone, country and state into a student's empty details. */
+	public static function prefill( int $user_id, string $id ): void {
+		$contact = self::contact( $id );
+		if ( is_object( $contact ) ) {
+			Profile::prefill( $user_id, $contact );
+		}
+	}
+
+	/** A HighLevel contact by id, 'gone' when deleted, null when HighLevel cannot answer. */
+	private static function contact( string $id ) {
 		if ( ! preg_match( '/^[A-Za-z0-9_-]{6,80}$/D', $id ) ) {
 			return 'gone';
 		}
@@ -77,8 +95,7 @@ final class Leads {
 		if ( ! $contact || self::id( $contact ) !== $id || ( isset( $contact->locationId ) && $location !== $contact->locationId ) ) {
 			return null;
 		}
-		$email = is_string( $contact->email ?? null ) ? strtolower( trim( $contact->email ) ) : '';
-		return '' === $email || is_email( $email ) ? $email : null;
+		return $contact;
 	}
 
 	/** Send one student. Anything short of success is tried again later. */

@@ -92,6 +92,41 @@ final class Profile {
 		return self::get( $user_id );
 	}
 
+	/**
+	 * Fills empty details from the student's HighLevel contact. Never overwrites, never accepts
+	 * the terms or marketing for them, and does not send anything back to HighLevel.
+	 */
+	public static function prefill( int $user_id, object $contact ): void {
+		$current = self::get( $user_id );
+		$text = static fn( $value ) => is_string( $value ) ? trim( sanitize_text_field( $value ) ) : '';
+		$name = trim( $text( $contact->firstName ?? '' ) . ' ' . $text( $contact->lastName ?? '' ) );
+		if ( '' === $current['name'] && '' !== $name && preg_match_all( '/./us', $name ) <= 120 ) {
+			wp_update_user( array( 'ID' => $user_id, 'first_name' => $name, 'display_name' => $name ) );
+		}
+		$country = $current['country'];
+		if ( '' === $country ) {
+			$code = strtoupper( $text( $contact->country ?? '' ) );
+			if ( isset( self::countries()[ $code ] ) ) {
+				$country = $code;
+				update_user_meta( $user_id, self::COUNTRY, $country );
+			}
+		}
+		if ( '' === $current['phone'] && '' !== $country ) {
+			$phone = self::phone( $text( $contact->phone ?? '' ), $country );
+			if ( null !== $phone ) {
+				update_user_meta( $user_id, self::PHONE, $phone );
+			}
+		}
+		if ( 'IN' === $country && '' === $current['region'] ) {
+			$state = $text( $contact->state ?? '' );
+			foreach ( self::regions() as $region ) {
+				if ( 0 === strcasecmp( $region, $state ) ) {
+					update_user_meta( $user_id, self::REGION, $region );
+				}
+			}
+		}
+	}
+
 	/** Normalises a mobile number to +<country code><number>, or returns null when it is not valid. */
 	public static function phone( $value, string $country ): ?string {
 		if ( ! is_string( $value ) ) {

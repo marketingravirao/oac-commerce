@@ -160,6 +160,10 @@ final class Account {
 
 		if ( 'existing' === $resolved['status'] ) {
 			update_user_meta( $user_id, 'oac_ghl_contact_id', $resolved['id'] );
+			if ( class_exists( Leads::class ) && ! Profile::complete( $user_id ) ) {
+				// A student the team already knows: start from the details HighLevel has.
+				Leads::prefill( $user_id, $resolved['id'] );
+			}
 		} elseif ( 'new' === $resolved['status'] && ! $new_customer && class_exists( Leads::class )
 			&& ! Leads::waiting( $user_id ) && Profile::complete( $user_id ) ) {
 			// Not in HighLevel any more: add the student back as a contact.
