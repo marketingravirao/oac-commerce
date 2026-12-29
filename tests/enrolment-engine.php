@@ -443,6 +443,24 @@ check( 1 === count( $queued_job['manual_reprocessing'] ) && 17 === $queued_job['
 $writes = count( Fixture::$writes );
 Enrolment_Processor::process( process_key() );
 check( 'completed' === job()['status'] && $writes === count( Fixture::$writes ), 'reprocess repeats validations without duplicate writes' );
+// Deleting from Diagnostics hides the job but keeps it as the guard against processing the order again.
+$hide_job = job();
+$listed = static fn( $id ) => (bool) array_filter( Enrolment_Processor::diagnostics(), static fn( $entry ) => $id === $entry['id'] );
+check( $listed( $hide_job['id'] ), 'a completed job is listed before it is deleted' );
+$GLOBALS['admin_enabled'] = false;
+check( ! Enrolment_Processor::hide( $hide_job['id'], 17 ) && empty( job()['hidden'] ), 'only administrators can delete a job' );
+$GLOBALS['admin_enabled'] = true;
+$running = $hide_job;
+$running['status'] = 'queued';
+update_option( process_key(), $running, false );
+check( ! Enrolment_Processor::hide( $hide_job['id'], 17 ), 'a job still processing cannot be deleted' );
+update_option( process_key(), $hide_job, false );
+check( ! Enrolment_Processor::hide( 'not-a-job-id', 17 ), 'an invalid ID is refused' );
+check( Enrolment_Processor::hide( $hide_job['id'], 17 ), 'a completed job can be deleted' );
+check( 'completed' === job()['status'] && $hide_job['id'] === job()['id'] && 17 === job()['hidden']['user_id']
+	&& $hide_job['items'] === job()['items'], 'the job is kept unchanged, with who deleted it' );
+check( ! $listed( $hide_job['id'] ), 'a deleted job is not listed' );
+unset( $GLOBALS['options'][ process_key() ]['hidden'] );
 $quarantined_job = job();
 $quarantined_job['status'] = 'quarantined';
 update_option( process_key(), $quarantined_job, false );

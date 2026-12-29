@@ -1194,6 +1194,43 @@ final class Enrolment_Processor {
 		return false;
 	}
 
+	/**
+	 * "Delete" an enrolment job from Diagnostics. The job itself is kept unchanged with a hidden
+	 * mark: it is what stops a repeated webhook or the reconciliation from processing the order a
+	 * second time, and queue recovery would list it again if it were removed. Only jobs that are
+	 * no longer processing can be hidden.
+	 */
+	public static function hide( string $job_id, int $user_id ): bool {
+		if ( ! current_user_can( 'manage_options' ) || ! Config::active()
+			|| $user_id < 1 || ! preg_match( '/^[a-f0-9]{32}$/D', $job_id ) ) {
+			return false;
+		}
+		foreach ( (array) get_option( self::INDEX, array() ) as $key ) {
+			$job = get_option( $key, null );
+			if ( ! is_array( $job ) || ! hash_equals( $job_id, (string) ( $job['id'] ?? '' ) ) ) {
+				continue;
+			}
+			$order_lock = 'order_' . substr( $key, strlen( self::JOB_PREFIX ) );
+			if ( ! self::lock( $order_lock, 0 ) ) {
+				return false;
+			}
+			try {
+				wp_cache_delete( $key, 'options' );
+				$job = get_option( $key, null );
+				if ( ! is_array( $job ) || ! hash_equals( $job_id, (string) ( $job['id'] ?? '' ) )
+					|| ! in_array( $job['status'] ?? '', array( 'completed', 'failed', 'quarantined', 'manual_review' ), true ) ) {
+					return false; // The worker skips these statuses, and holds the same order lock.
+				}
+				$job['hidden'] = array( 'at' => time(), 'user_id' => $user_id );
+				self::save( $key, $job );
+				return true;
+			} finally {
+				self::unlock( $order_lock );
+			}
+		}
+		return false;
+	}
+
 	public static function reprocess( string $job_id, int $user_id ): bool {
 		if ( ! current_user_can( 'manage_options' ) || ! Config::enrolment_processing()
 			|| $user_id < 1 || ! preg_match( '/^[a-f0-9]{32}$/D', $job_id ) ) {
@@ -1269,8 +1306,8 @@ final class Enrolment_Processor {
 		$jobs = array();
 		foreach ( (array) get_option( self::INDEX, array() ) as $key ) {
 			$job = get_option( $key, null );
-			if ( ! is_array( $job ) ) {
-				continue;
+			if ( ! is_array( $job ) || ! empty( $job['hidden'] ) ) {
+				continue; // Deleted from Diagnostics (hide()).
 			}
 			$items = array();
 			foreach ( (array) $job['items'] as $item ) {
@@ -1309,6 +1346,7 @@ final class Enrolment_Processor {
 				'reprocessable' => 'quarantined' === $job['status']
 					|| ( 'manual_review' === $job['status'] && 'contact_not_found' === ( $job['error'] ?? null ) ),
 				'retry_nowable' => 'retry_wait' === $job['status'],
+				'deletable' => in_array( $job['status'], array( 'completed', 'failed', 'quarantined', 'manual_review' ), true ),
 				'next_retry_at' => $job['next_retry_at'] ?? null,
 				'manual_reprocess_count' => count( $manual_history ),
 				'last_manual_reprocess' => null === $last_manual_at ? null : array(
@@ -1386,6 +1424,21 @@ final class Enrolment_Processor {
 				return self::reprocess( $id, (int) get_current_user_id() )
 					? array( 'result' => 'reprocess_scheduled' )
 					: new \WP_Error( 'oac_reprocess_blocked', 'This order cannot be reprocessed.', array( 'status' => 409 ) );
+			},
+		) );
+		register_rest_route( Rest::NS, '/diagnostics/enrolments/(?P<id>[a-f0-9]{32})/delete', array(
+			'methods' => 'POST', 'permission_callback' => array( Rest::class, 'permission' ),
+			'callback' => static function ( $request ) {
+				$id = $request->get_url_params()['id'] ?? '';
+				$body = $request->get_json_params();
+				if ( ! is_array( $body ) || array_diff( array_keys( $body ), array( 'revision', 'confirmed' ) )
+					|| ! is_string( $body['revision'] ?? null ) || ! hash_equals( Operations::revision(), $body['revision'] )
+					|| true !== ( $body['confirmed'] ?? null ) ) {
+					return new \WP_Error( 'oac_delete_confirmation', 'Confirm deleting the order from Diagnostics.', array( 'status' => 400 ) );
+				}
+				return self::hide( $id, (int) get_current_user_id() )
+					? array( 'result' => 'deleted' )
+					: new \WP_Error( 'oac_delete_blocked', 'Only orders that have finished processing can be deleted.', array( 'status' => 409 ) );
 			},
 		) );
 		register_rest_route( Rest::NS, '/diagnostics/enrolments/(?P<id>[a-f0-9]{32})/repair-tags', array(

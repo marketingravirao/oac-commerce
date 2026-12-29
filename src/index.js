@@ -138,6 +138,7 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 	const [confirming, confirm] = useState(false);
 	const [reprocessing, setReprocessing] = useState('');
 	const [tagRepairing, setTagRepairing] = useState('');
+	const [deleting, setDeleting] = useState('');
 	const event = hook.events.find((item) => item.id === selected) || hook.events[0];
 	const json = event ? JSON.stringify(event, null, 2) : '';
 	async function copy(text) {
@@ -289,6 +290,27 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 								) : (
 									<Button disabled={busy} onClick={() => setTagRepairing(job.id)}>
 										<Tags aria-hidden="true" />Repair missing tags
+									</Button>
+								))}
+								{job.deletable && (deleting === job.id ? (
+									<div className="reprocess-confirmation">
+										<p>Delete order {job.order_id} from this list? It is not processed again: a repeated payment webhook or the missed-payment check will still treat it as handled. Nothing changes in HighLevel.</p>
+										<div className="line">
+											<Button isDestructive disabled={busy} onClick={async () => {
+												const deleted = await run(
+													'diagnostics/enrolments/' + job.id + '/delete',
+													'POST',
+													{ confirmed: true },
+													'Order ' + job.order_id + ' deleted from Diagnostics.',
+												);
+												if (deleted) setDeleting('');
+											}}><Trash2 aria-hidden="true" />Confirm delete</Button>
+											<Button disabled={busy} onClick={() => setDeleting('')}>Cancel</Button>
+										</div>
+									</div>
+								) : (
+									<Button isDestructive disabled={busy} onClick={() => setDeleting(job.id)}>
+										<Trash2 aria-hidden="true" />Delete
 									</Button>
 								))}
 							</details>
