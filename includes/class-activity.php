@@ -5,16 +5,18 @@ defined( 'ABSPATH' ) || exit;
 
 /**
  * Student activity: who registered, signed in or out, which details they gave, and what happened in
- * HighLevel. One row per event in {prefix}oac_student_log, shown to administrators under
- * Users → Student activity, on each user's profile screen, and as columns in the Users list.
- * Recording never stops a student: a failed write is ignored.
+ * HighLevel. One row per event in {prefix}oac_student_log. Administrators see it on OAC Commerce →
+ * Students (src/students.js, through the REST routes below), on each student's profile screen, and
+ * as columns in the Users list. Recording never stops a student: a failed write is ignored.
  */
 final class Activity {
-	public const PAGE = 'oac-student-activity';
+	public const PAGE = 'oac-students';
 	private const TABLE = 'oac_student_log';
 	private const SCHEMA = '1';
 	private const SCHEMA_OPTION = 'oac_student_log_schema';
-	private const PER_PAGE = 50;
+	private const STUDENT_LIMIT = 2000;
+	private const EXPORT_LIMIT = 5000;
+	private const DAYS = 30;
 
 	public const EVENTS = array(
 		'registered'       => 'Registered',
@@ -31,12 +33,12 @@ final class Activity {
 	);
 
 	public static function register(): void {
-		add_action( 'admin_menu', array( self::class, 'menu' ) );
 		add_filter( 'manage_users_columns', array( self::class, 'columns' ) );
 		add_filter( 'manage_users_custom_column', array( self::class, 'column' ), 10, 3 );
 		add_action( 'show_user_profile', array( self::class, 'profile_section' ) );
 		add_action( 'edit_user_profile', array( self::class, 'profile_section' ) );
 		add_action( 'admin_init', array( self::class, 'install' ) );
+		add_action( 'rest_api_init', array( self::class, 'routes' ) );
 	}
 
 	public static function table(): string {
@@ -91,8 +93,10 @@ final class Activity {
 		}
 	}
 
-	/** Rows, newest first. $filter: user_id, event, search (email). */
-	public static function rows( array $filter, int $page = 1, int $per_page = self::PER_PAGE ): array {
+	/**
+	 * Events, newest first. $filter: user_id, event, search (email), from and to (Y-m-d, site time).
+	 */
+	public static function rows( array $filter, int $page = 1, int $per_page = 50 ): array {
 		global $wpdb;
 		list( $where, $args ) = self::where( $filter );
 		$args[] = $per_page;
@@ -118,15 +122,39 @@ final class Activity {
 			$where[] = 'user_id = %d';
 			$args[] = (int) $filter['user_id'];
 		}
-		if ( ! empty( $filter['event'] ) && isset( self::EVENTS[ $filter['event'] ] ) ) {
-			$where[] = 'event = %s';
-			$args[] = $filter['event'];
+		$events = array_values( array_intersect( (array) ( $filter['event'] ?? array() ), array_keys( self::EVENTS ) ) );
+		if ( $events ) {
+			$where[] = 'event IN (' . implode( ',', array_fill( 0, count( $events ), '%s' ) ) . ')';
+			array_push( $args, ...$events );
 		}
 		if ( ! empty( $filter['search'] ) ) {
 			$where[] = 'email LIKE %s';
 			$args[] = '%' . $wpdb->esc_like( strtolower( $filter['search'] ) ) . '%';
 		}
+		foreach ( array( 'from' => '>=', 'to' => '<' ) as $key => $operator ) {
+			$day = self::utc_day( (string) ( $filter[ $key ] ?? '' ), 'to' === $key );
+			if ( null !== $day ) {
+				$where[] = "created_at $operator %s";
+				$args[] = $day;
+			}
+		}
 		return array( implode( ' AND ', $where ), $args );
+	}
+
+	/** Midnight of a site-time Y-m-d (or of the next day), as a UTC datetime. */
+	private static function utc_day( string $day, bool $next ): ?string {
+		if ( ! preg_match( '/^\d{4}-\d\d-\d\d$/D', $day ) ) {
+			return null;
+		}
+		try {
+			$time = new \DateTimeImmutable( $day . ' 00:00:00', wp_timezone() );
+		} catch ( \Throwable $error ) {
+			return null;
+		}
+		if ( $time->format( 'Y-m-d' ) !== $day ) {
+			return null;
+		}
+		return ( $next ? $time->modify( '+1 day' ) : $time )->setTimezone( new \DateTimeZone( 'UTC' ) )->format( 'Y-m-d H:i:s' );
 	}
 
 	/** The contact's page in HighLevel. */
@@ -136,7 +164,11 @@ final class Activity {
 			: 'https://app.gohighlevel.com/v2/location/' . rawurlencode( $location ) . '/contacts/detail/' . rawurlencode( $id );
 	}
 
-	// Users list.
+	private static function page_url( int $user_id = 0 ): string {
+		return admin_url( 'admin.php?page=' . self::PAGE . ( $user_id ? '&student=' . $user_id : '' ) );
+	}
+
+	// Users list and profile screen.
 
 	public static function columns( array $columns ): array {
 		if ( ! current_user_can( 'manage_options' ) ) {
@@ -164,54 +196,9 @@ final class Activity {
 		if ( 'oac_last_signin' === $column ) {
 			$time = (int) get_user_meta( $user_id, 'oac_last_signin', true );
 			$text = $time ? esc_html( wp_date( 'j M Y, g:i a', $time ) ) : '—';
-			$link = add_query_arg( array( 'page' => self::PAGE, 'user_id' => $user_id ), admin_url( 'users.php' ) );
-			return $text . '<br><a href="' . esc_url( $link ) . '">Activity</a>';
+			return $text . '<br><a href="' . esc_url( self::page_url( $user_id ) ) . '">Activity</a>';
 		}
 		return $output;
-	}
-
-	// Screens.
-
-	public static function menu(): void {
-		add_users_page( 'Student activity', 'Student activity', 'manage_options', self::PAGE, array( self::class, 'page' ) );
-	}
-
-	public static function page(): void {
-		if ( ! current_user_can( 'manage_options' ) ) {
-			wp_die( 'Access denied.', '', array( 'response' => 403 ) );
-		}
-		self::install();
-		$filter = array(
-			'user_id' => absint( $_GET['user_id'] ?? 0 ),
-			'event'   => sanitize_key( wp_unslash( $_GET['event'] ?? '' ) ),
-			'search'  => sanitize_text_field( wp_unslash( $_GET['s'] ?? '' ) ),
-		);
-		$page = max( 1, absint( $_GET['paged'] ?? 1 ) );
-		$total = self::count( $filter );
-		echo '<div class="wrap"><h1>Student activity</h1>';
-		echo '<form method="get"><input type="hidden" name="page" value="' . esc_attr( self::PAGE ) . '">';
-		if ( $filter['user_id'] ) {
-			$user = get_userdata( $filter['user_id'] );
-			echo '<input type="hidden" name="user_id" value="' . esc_attr( $filter['user_id'] ) . '">';
-			echo '<p>Showing one student: <strong>' . esc_html( $user ? $user->user_email : '#' . $filter['user_id'] ) . '</strong> · <a href="'
-				. esc_url( admin_url( 'users.php?page=' . self::PAGE ) ) . '">Show everyone</a></p>';
-		}
-		echo '<p class="search-box" style="float:none;margin-bottom:8px"><select name="event"><option value="">All events</option>';
-		foreach ( self::EVENTS as $key => $label ) {
-			echo '<option value="' . esc_attr( $key ) . '"' . selected( $filter['event'], $key, false ) . '>' . esc_html( $label ) . '</option>';
-		}
-		echo '</select> <input type="search" name="s" placeholder="Email" value="' . esc_attr( $filter['search'] ) . '"> ';
-		echo '<button class="button">Filter</button></p></form>';
-		self::table_markup( self::rows( $filter, $page ), ! $filter['user_id'] );
-		$pages = (int) ceil( $total / self::PER_PAGE );
-		if ( $pages > 1 ) {
-			echo '<div class="tablenav"><div class="tablenav-pages">' . esc_html( number_format_i18n( $total ) ) . ' events · ';
-			echo wp_kses_post( paginate_links( array(
-				'base' => add_query_arg( 'paged', '%#%' ), 'format' => '', 'current' => $page, 'total' => $pages,
-			) ) );
-			echo '</div></div>';
-		}
-		echo '</div>';
 	}
 
 	public static function profile_section( $user ): void {
@@ -220,55 +207,196 @@ final class Activity {
 		}
 		echo '<h2>Student record</h2><table class="form-table" role="presentation"><tr><th>HighLevel contact</th><td>';
 		echo wp_kses_post( self::column( '', 'oac_ghl_contact', (int) $user->ID ) );
-		echo '</td></tr></table>';
-		echo '<h3>Recent activity</h3>';
-		self::table_markup( self::rows( array( 'user_id' => (int) $user->ID ), 1, 20 ), false );
-		echo '<p><a href="' . esc_url( add_query_arg( array( 'page' => self::PAGE, 'user_id' => (int) $user->ID ), admin_url( 'users.php' ) ) )
-			. '">All activity for this student</a></p>';
+		echo '</td></tr><tr><th>Activity</th><td><a class="button" href="' . esc_url( self::page_url( (int) $user->ID ) ) . '">'
+			. esc_html( 'Open in OAC Commerce → Students' ) . '</a></td></tr></table>';
 	}
 
-	private static function table_markup( array $rows, bool $with_student ): void {
-		if ( ! $rows ) {
-			echo '<p>No activity recorded yet.</p>';
-			return;
-		}
-		echo '<table class="widefat striped"><thead><tr><th>When</th>' . ( $with_student ? '<th>Student</th>' : '' )
-			. '<th>Email</th><th>Event</th><th>Details</th><th>IP address</th></tr></thead><tbody>';
-		foreach ( $rows as $row ) {
-			$when = strtotime( $row->created_at . ' UTC' );
-			echo '<tr><td>' . esc_html( $when ? wp_date( 'j M Y, g:i:s a', $when ) : $row->created_at ) . '</td>';
-			if ( $with_student ) {
-				echo '<td>' . ( $row->user_id ? '<a href="' . esc_url( get_edit_user_link( (int) $row->user_id ) ) . '">#' . esc_html( $row->user_id ) . '</a>' : '—' ) . '</td>';
-			}
-			echo '<td>' . esc_html( $row->email ) . '</td>';
-			echo '<td>' . esc_html( self::EVENTS[ $row->event ] ?? $row->event ) . '</td>';
-			echo '<td>' . self::details( (string) $row->data ) . '</td>';
-			echo '<td>' . esc_html( $row->ip ) . '</td></tr>';
-		}
-		echo '</tbody></table>';
-	}
+	// REST: OAC Commerce → Students.
 
-	/** The event's data as "Label: value" lines, escaped. */
-	private static function details( string $json ): string {
-		$data = '' === $json ? null : json_decode( $json, true );
-		if ( ! is_array( $data ) ) {
-			return '';
-		}
-		$labels = array(
-			'tab' => 'Tab', 'name' => 'Name', 'phone' => 'Mobile', 'country' => 'Country', 'region' => 'State',
-			'terms' => 'Terms accepted', 'marketing' => 'Marketing consent', 'changed' => 'Changed', 'filled' => 'Filled',
-			'from' => 'From', 'to' => 'To', 'reason' => 'Why', 'contact' => 'HighLevel contact', 'highlevel' => 'In HighLevel',
-			'error' => 'Error', 'detail' => 'Detail', 'attempt' => 'Attempt',
+	public static function routes(): void {
+		$routes = array(
+			'students'          => array( 'GET', 'overview' ),
+			'students/activity' => array( 'GET', 'activity' ),
+			'students/sync'     => array( 'POST', 'sync' ),
 		);
-		$lines = array();
-		foreach ( $data as $key => $value ) {
-			if ( is_bool( $value ) ) {
-				$value = $value ? 'yes' : 'no';
-			} elseif ( is_array( $value ) ) {
-				$value = implode( ', ', array_map( 'strval', $value ) );
-			}
-			$lines[] = '<strong>' . esc_html( $labels[ $key ] ?? $key ) . ':</strong> ' . esc_html( (string) $value );
+		foreach ( $routes as $path => [ $method, $callback ] ) {
+			register_rest_route( Rest::NS, '/' . $path, array(
+				'methods'             => $method,
+				'permission_callback' => array( Rest::class, 'permission' ),
+				'callback'            => array( self::class, 'rest_' . $callback ),
+			) );
 		}
-		return implode( '<br>', $lines );
+	}
+
+	/** Summary numbers, the daily series for the last 30 days, every student, and the event names. */
+	public static function rest_overview(): array {
+		global $wpdb;
+		self::install();
+		$table = self::table();
+		$now = time();
+		$week = gmdate( 'Y-m-d H:i:s', $now - 7 * DAY_IN_SECONDS );
+
+		// Events per site-time day, for the chart.
+		$offset = (int) round( (float) get_option( 'gmt_offset' ) * HOUR_IN_SECONDS );
+		$start = ( new \DateTimeImmutable( 'today', wp_timezone() ) )->modify( '-' . ( self::DAYS - 1 ) . ' days' );
+		$counts = $wpdb->get_results( $wpdb->prepare(
+			"SELECT DATE(DATE_ADD(created_at, INTERVAL %d SECOND)) AS day, event, COUNT(*) AS n FROM $table
+			WHERE created_at >= %s AND event IN ('registered','signed_in','not_found') GROUP BY day, event",
+			$offset, $start->setTimezone( new \DateTimeZone( 'UTC' ) )->format( 'Y-m-d H:i:s' )
+		) );
+		$series = array();
+		for ( $i = 0; $i < self::DAYS; $i++ ) {
+			$day = $start->modify( "+$i days" )->format( 'Y-m-d' );
+			$series[ $day ] = array( 'day' => $day, 'registered' => 0, 'signed_in' => 0, 'not_found' => 0 );
+		}
+		foreach ( (array) $counts as $row ) {
+			if ( isset( $series[ $row->day ][ $row->event ] ) ) {
+				$series[ $row->day ][ $row->event ] = (int) $row->n;
+			}
+		}
+		$recent = $wpdb->get_results( $wpdb->prepare(
+			"SELECT event, COUNT(*) AS n, COUNT(DISTINCT user_id) AS people FROM $table WHERE created_at >= %s GROUP BY event", $week
+		) );
+		$week_counts = array();
+		foreach ( (array) $recent as $row ) {
+			$week_counts[ $row->event ] = array( (int) $row->n, (int) $row->people );
+		}
+
+		// Students.
+		$users = get_users( array(
+			'role'    => 'oac_customer',
+			'number'  => self::STUDENT_LIMIT,
+			'orderby' => 'registered',
+			'order'   => 'DESC',
+		) );
+		$signins = array();
+		foreach ( (array) $wpdb->get_results( "SELECT user_id, COUNT(*) AS n FROM $table WHERE event IN ('registered','signed_in') AND user_id > 0 GROUP BY user_id" ) as $row ) {
+			$signins[ (int) $row->user_id ] = (int) $row->n;
+		}
+		$students = array();
+		foreach ( $users as $user ) {
+			$students[] = self::student( $user, $signins[ (int) $user->ID ] ?? 0 );
+		}
+		$tally = static fn( callable $test ) => count( array_filter( $students, $test ) );
+		return array(
+			'revision' => Operations::revision(),
+			'status'   => Operations::diagnostics( Catalogue::read() ),
+			'summary'  => array(
+				'students'   => count( $students ),
+				'new7'       => $tally( static fn( $s ) => $s['registered'] >= $now - 7 * DAY_IN_SECONDS ),
+				'new30'      => $tally( static fn( $s ) => $s['registered'] >= $now - 30 * DAY_IN_SECONDS ),
+				'signins7'   => ( $week_counts['signed_in'][0] ?? 0 ) + ( $week_counts['registered'][0] ?? 0 ),
+				'active7'    => $tally( static fn( $s ) => $s['lastSignin'] >= $now - 7 * DAY_IN_SECONDS ),
+				'refused7'   => $week_counts['not_found'][0] ?? 0,
+				'linked'     => $tally( static fn( $s ) => '' !== $s['contact'] ),
+				'failed'     => $tally( static fn( $s ) => 'failed' === $s['lead'] ),
+				'waiting'    => $tally( static fn( $s ) => 'pending' === $s['lead'] ),
+				'incomplete' => $tally( static fn( $s ) => ! $s['complete'] ),
+				'marketing'  => $tally( static fn( $s ) => $s['marketing'] ),
+			),
+			'series'   => array_values( $series ),
+			'students' => $students,
+			'limited'  => count( $students ) >= self::STUDENT_LIMIT,
+			'events'   => self::EVENTS,
+			'since'    => self::first_event(),
+		);
+	}
+
+	private static function student( $user, int $signins ): array {
+		$id = (int) $user->ID;
+		$profile = Profile::get( $id );
+		$contact = (string) get_user_meta( $id, 'oac_ghl_contact_id', true );
+		$lead = (string) get_user_meta( $id, 'oac_ghl_lead_status', true );
+		return array(
+			'id'         => $id,
+			'email'      => (string) $user->user_email,
+			'name'       => $profile['name'],
+			'phone'      => $profile['phone'],
+			'country'    => $profile['country'],
+			'countryName' => Profile::countries()[ $profile['country'] ] ?? '',
+			'region'     => $profile['region'],
+			'complete'   => Profile::complete( $id ),
+			'terms'      => $profile['terms'],
+			'marketing'  => $profile['marketing'],
+			'registered' => (int) strtotime( $user->user_registered . ' UTC' ),
+			'lastSignin' => (int) get_user_meta( $id, 'oac_last_signin', true ),
+			'signins'    => $signins,
+			'contact'    => $contact,
+			'contactUrl' => '' === $contact ? '' : self::contact_url( $contact ),
+			'lead'       => in_array( $lead, array( 'pending', 'failed', 'sent' ), true ) ? $lead : '',
+			'leadError'  => 'failed' === $lead ? trim( get_user_meta( $id, 'oac_ghl_lead_error', true ) . ' ' . get_user_meta( $id, 'oac_ghl_lead_error_detail', true ) ) : '',
+			'editUrl'    => get_edit_user_link( $id ),
+		);
+	}
+
+	private static function first_event(): int {
+		global $wpdb;
+		$first = $wpdb->get_var( 'SELECT MIN(created_at) FROM ' . self::table() );
+		return $first ? (int) strtotime( $first . ' UTC' ) : 0;
+	}
+
+	/** One page of events. Query: page, perPage (up to 5000, for export), event[], search, student, from, to. */
+	public static function rest_activity( $request ) {
+		self::install();
+		$q = $request->get_query_params();
+		$text = static fn( $key, $max ) => is_string( $q[ $key ] ?? null ) && strlen( $q[ $key ] ) <= $max ? trim( $q[ $key ] ) : '';
+		$events = $q['event'] ?? array();
+		$events = is_string( $events ) ? explode( ',', $events ) : ( is_array( $events ) ? $events : array() );
+		$filter = array(
+			'user_id' => absint( $q['student'] ?? 0 ),
+			'event'   => array_filter( $events, 'is_string' ),
+			'search'  => sanitize_text_field( $text( 'search', 254 ) ),
+			'from'    => $text( 'from', 10 ),
+			'to'      => $text( 'to', 10 ),
+		);
+		$per_page = min( self::EXPORT_LIMIT, max( 1, (int) ( $q['perPage'] ?? 25 ) ) );
+		$page = max( 1, (int) ( $q['page'] ?? 1 ) );
+		$total = self::count( $filter );
+		$names = array();
+		$rows = array_map( static function ( $row ) use ( &$names ) {
+			$user = (int) $row->user_id;
+			if ( $user && ! array_key_exists( $user, $names ) ) {
+				$data = get_userdata( $user );
+				$names[ $user ] = $data ? trim( (string) $data->first_name ) : null;
+			}
+			$data = null === $row->data ? array() : json_decode( (string) $row->data, true );
+			return array(
+				'id'    => (int) $row->id,
+				'at'    => (int) strtotime( $row->created_at . ' UTC' ),
+				'user'  => $user,
+				'name'  => $user ? ( $names[ $user ] ?? '' ) : '',
+				'gone'  => $user && null === $names[ $user ],
+				'email' => (string) $row->email,
+				'event' => (string) $row->event,
+				'data'  => is_array( $data ) ? $data : array(),
+				'ip'    => (string) $row->ip,
+			);
+		}, self::rows( $filter, $page, $per_page ) );
+		return array(
+			'rows'  => $rows,
+			'total' => $total,
+			'page'  => $page,
+			'pages' => max( 1, (int) ceil( $total / $per_page ) ),
+		);
+	}
+
+	/** Send one student to HighLevel now. */
+	public static function rest_sync( $request ) {
+		$body = $request->get_json_params();
+		$id = is_array( $body ) ? ( $body['id'] ?? null ) : null;
+		$user = is_int( $id ) ? get_userdata( $id ) : false;
+		if ( ! $user || ! Account::customer( $user ) ) {
+			return new \WP_Error( 'oac_invalid', 'This student no longer exists.', array( 'status' => 404 ) );
+		}
+		if ( ! Profile::complete( $id ) && '' === Profile::get( $id )['name'] ) {
+			return new \WP_Error( 'oac_invalid', 'This student has not given a name yet, so there is nothing to send.', array( 'status' => 400 ) );
+		}
+		Leads::queue( $id, 0 );
+		$result = Leads::send( $id );
+		if ( 'sent' === $result ) {
+			return array( 'result' => 'sent' );
+		}
+		$detail = GHL_API::$lead_error;
+		return new \WP_Error( 'oac_not_sent', 'Not sent (' . $result . ')' . ( '' === $detail ? '' : ': ' . $detail ) . '. It will be tried again automatically.', array( 'status' => 502 ) );
 	}
 }

@@ -751,3 +751,153 @@
 	accent-color: var(--accent);
 	cursor: pointer;
 }
+
+/* Students (src/students.js). Series colours: reference palette slots 1-2 (validated pair). */
+#oac-admin .oac-students {
+	--series-1: #257de0;
+	--series-2: #f47230;
+	display: grid;
+	gap: 18px;
+}
+#oac-admin .oac-students .gridbox { margin-top: 0; }
+#oac-admin .oac-stats {
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+	gap: 14px;
+}
+#oac-admin .oac-stat { padding: 16px 18px; }
+#oac-admin .oac-stat h2 {
+	font-size: 13px;
+	color: var(--muted);
+	justify-content: space-between;
+	margin-bottom: 6px;
+}
+#oac-admin .oac-stat h2 svg { width: 28px !important; height: 28px !important; padding: 6px; order: 2; }
+#oac-admin .oac-stat b { display: block; font-size: 28px; letter-spacing: -1px; line-height: 1.2; }
+#oac-admin .oac-stat.warn h2 svg { background: #fff3e0; color: #9a5b00; }
+#oac-admin .oac-trend h2 { margin-bottom: 0; }
+#oac-admin .oac-legend { gap: 16px; color: var(--muted); font-size: 13px; }
+#oac-admin .oac-legend span { display: inline-flex; align-items: center; gap: 6px; }
+#oac-admin .oac-legend strong { color: var(--ink); }
+#oac-admin .oac-legend i,
+#oac-admin .oac-tip i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+#oac-admin .oac-chart { position: relative; margin-top: 12px; }
+#oac-admin .oac-chart svg { width: 100%; height: auto; display: block; overflow: visible; }
+#oac-admin .oac-chart text { fill: var(--muted); font-size: 8.5px; }
+#oac-admin .oac-chart line.grid { stroke: #eef1f6; }
+#oac-admin .oac-chart line.axis { stroke: #c9d1dd; }
+#oac-admin .oac-chart .hit { fill: transparent; cursor: crosshair; }
+#oac-admin .oac-chart .hoverband { fill: #f1f3f9; }
+#oac-admin .oac-tip {
+	position: absolute;
+	top: 0;
+	transform: translateX(-50%);
+	background: white;
+	border: 1px solid var(--edge);
+	border-radius: 10px;
+	box-shadow: 0 6px 18px #18264a1a;
+	padding: 8px 12px;
+	display: grid;
+	gap: 2px;
+	font-size: 12px;
+	color: var(--muted);
+	pointer-events: none;
+	white-space: nowrap;
+}
+#oac-admin .oac-tip strong { color: var(--ink); }
+#oac-admin .oac-tip span { display: flex; align-items: center; gap: 6px; }
+#oac-admin .oac-tip b { color: var(--ink); margin-left: auto; padding-left: 12px; }
+#oac-admin .oac-trend-table { max-height: 260px; margin-top: 12px; }
+#oac-admin .oac-trend-table :is(th, td) { padding: 8px 12px; }
+#oac-admin .oac-tabs-row { gap: 12px; }
+#oac-admin .oac-tabs { display: inline-flex; background: #eef0f6; border-radius: 10px; padding: 4px; gap: 4px; }
+#oac-admin .oac-tabs button {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	border: 0;
+	background: transparent;
+	border-radius: 7px;
+	padding: 7px 14px;
+	font: inherit;
+	font-weight: 550;
+	color: var(--muted);
+	cursor: pointer;
+}
+#oac-admin .oac-tabs button.on { background: white; color: var(--ink); box-shadow: 0 1px 3px #18264a1f; }
+#oac-admin .oac-tabs button:focus-visible,
+#oac-admin .oac-chip:focus-visible,
+#oac-admin .oac-person:focus-visible,
+#oac-admin .oac-expand:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#oac-admin .oac-person {
+	border: 0;
+	background: none;
+	padding: 0;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+	color: var(--ink);
+}
+#oac-admin .oac-person:hover strong { color: var(--accent); text-decoration: underline; }
+#oac-admin .oac-date-field { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
+#oac-admin .oac-date-field input { font: inherit; border: 1px solid var(--edge); border-radius: 8px; padding: 5px 8px; min-height: 34px; }
+#oac-admin .oac-ranges { gap: 6px; }
+#oac-admin .oac-chips { gap: 6px; padding: 0 16px 14px; }
+#oac-admin .oac-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	border: 1px solid var(--edge);
+	background: white;
+	border-radius: 20px;
+	padding: 4px 11px;
+	font: inherit;
+	font-size: 12px;
+	color: var(--muted);
+	cursor: pointer;
+}
+#oac-admin .oac-chip svg.lucide { width: 14px; height: 14px; }
+#oac-admin .oac-chip.on { background: #eeedff; border-color: #c9c6f5; color: var(--accent); font-weight: 600; }
+#oac-admin .oac-chip.clear { border-style: dashed; }
+#oac-admin .oac-event { display: inline-flex; align-items: center; gap: 5px; }
+#oac-admin .badge:has(.oac-event):before { display: none; }
+#oac-admin .oac-event svg.lucide { width: 13px; height: 13px; }
+#oac-admin .oac-log td:first-child { width: 36px; padding-right: 0; }
+#oac-admin .oac-expand { border: 0; background: none; padding: 4px; border-radius: 6px; cursor: pointer; color: var(--muted); display: grid; }
+#oac-admin .oac-expand:hover { background: #eef0f6; color: var(--ink); }
+#oac-admin .oac-log tr.open td { border-bottom-color: transparent; background: #fafbfd; }
+#oac-admin .oac-log-detail td { background: #fafbfd; padding-top: 0; }
+#oac-admin .oac-log-detail dl { max-width: 560px; }
+#oac-admin .oac-log-detail dl div { padding: 4px 0; }
+#oac-admin .oac-link {
+	display: inline-flex;
+	padding: 0;
+	border: 0;
+	gap: 6px;
+}
+#oac-admin a.btn.oac-link-button { padding: 0 14px; border-bottom: 1px solid var(--edge); text-decoration: none; color: var(--ink); }
+#oac-admin .oac-sheet-badges { margin: 4px 0 16px; gap: 8px; }
+#oac-admin .oac-sheet-actions { margin: 16px 0 8px; gap: 8px; }
+#oac-admin .oac-timeline { list-style: none; margin: 8px 0 0; padding: 0; position: relative; }
+#oac-admin .oac-timeline:before { content: ''; position: absolute; left: 13px; top: 6px; bottom: 6px; width: 2px; background: #e9edf3; }
+#oac-admin .oac-timeline li { display: grid; grid-template-columns: 28px 1fr; gap: 12px; padding: 6px 0 10px; position: relative; }
+#oac-admin .oac-timeline .dot {
+	width: 28px;
+	height: 28px;
+	border-radius: 50%;
+	background: #eef0f6;
+	color: var(--muted);
+	display: grid;
+	place-items: center;
+	box-shadow: 0 0 0 3px white;
+}
+#oac-admin .oac-timeline .dot svg.lucide { width: 14px; height: 14px; }
+#oac-admin .oac-timeline li.good .dot { background: #e6f6ec; color: #17733a; }
+#oac-admin .oac-timeline li.warn .dot { background: #fff3e0; color: #9a5b00; }
+#oac-admin .oac-timeline p { margin: 4px 0 0; color: var(--ink); overflow-wrap: anywhere; }
+@media (max-width: 1100px) {
+	#oac-admin .oac-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+	#oac-admin .oac-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

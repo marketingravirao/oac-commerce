@@ -6,6 +6,7 @@ import { __ } from '@wordpress/i18n';
 import apiFetch from '@wordpress/api-fetch';
 import Courses from './courses';
 import Enquiries from './enquiries';
+import StudentsPage from './students';
 import Sessions from './sessions';
 import ZoomSettings from './zoom';
 import './generated.css';
@@ -35,6 +36,7 @@ const routes = {
 	diagnostics: 'diagnostics',
 	settings: 'settings',
 	enquiries: 'enquiries',
+	students: 'students',
 	sessions: 'sessions',
 };
 const titles = { dashboard: 'Overview', sessions: 'Live Sessions' };
@@ -650,7 +652,7 @@ export function App({ page }) {
 			return true;
 		} catch (e) {
 			if (saved || e?.code === 'oac_conflict') setData(null);
-			else if (path === 'catalogue/refresh' || path === 'connection' || path.endsWith('/repair-tags') || path.startsWith('enquiries/') || path.startsWith('sessions')) {
+			else if (path === 'catalogue/refresh' || path === 'connection' || path.endsWith('/repair-tags') || path.startsWith('enquiries/') || path.startsWith('students/') || path.startsWith('sessions')) {
 				try {
 					await read();
 				} catch {
@@ -702,6 +704,8 @@ export function App({ page }) {
 					<Courses {...{ data, run, busy, request, alert }} />
 				) : page === 'sessions' ? (
 					<Sessions {...{ data, run, busy }} />
+				) : page === 'students' ? (
+					<StudentsPage {...{ data, run, busy, request }} />
 				) : page === 'enquiries' ? (
 					<Enquiries {...{ data, run, busy }} />
 				) : page === 'settings' ? (

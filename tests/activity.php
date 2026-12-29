@@ -22,7 +22,7 @@ class Wpdb {
 	public function prepare( $sql, $args ) { $this->queries[] = array( $sql, $args ); return $sql; }
 	public function get_var( $sql ) { return '3'; }
 	public function get_results( $sql ) {
-		return array( (object) array( 'created_at' => '2026-12-29 10:23:50', 'user_id' => 6096, 'email' => 'academic@oac.test', 'event' => 'details_saved',
+		return array( (object) array( 'id' => 31, 'created_at' => '2026-12-29 10:23:50', 'user_id' => 6096, 'email' => 'academic@oac.test', 'event' => 'details_saved',
 			'data' => json_encode( array( 'name' => '<script>x</script>', 'terms' => true, 'changed' => array( 'name', 'phone' ) ) ), 'ip' => '203.0.113.9' ) );
 	}
 }
@@ -41,6 +41,10 @@ function esc_url( $url ) { return htmlspecialchars( (string) $url, ENT_QUOTES );
 function wp_date( $format, $time ) { return gmdate( $format, $time ); }
 function add_query_arg( $args, $url ) { return $url . '&' . http_build_query( $args ); }
 function admin_url( $path ) { return 'https://oac.test/wp-admin/' . $path; }
+function wp_timezone() { return new \DateTimeZone( 'Asia/Kolkata' ); }
+function absint( $v ) { return abs( (int) $v ); }
+function sanitize_text_field( $v ) { return trim( strip_tags( $v ) ); }
+function get_userdata( $id ) { return 6096 === $id ? (object) array( 'first_name' => 'Ananya' ) : false; }
 function get_edit_user_link( $id ) { return admin_url( 'user-edit.php?user_id=' . $id ); }
 
 require __DIR__ . '/../includes/class-activity.php';
@@ -80,21 +84,33 @@ check( str_contains( Activity::column( '', 'oac_ghl_contact', 8 ), 'Waiting' ) &
 $meta[7]['oac_ghl_contact_id'] = '"><script>';
 check( '<code>&quot;&gt;&lt;script&gt;</code>' === Activity::column( '', 'oac_ghl_contact', 7 ), 'odd contact id escaped, not linked' );
 $cell = Activity::column( '', 'oac_last_signin', 42 );
-check( str_contains( $cell, 'page=oac-student-activity' ) && str_contains( $cell, 'user_id=42' ), 'last sign-in links to the student activity' );
+check( str_contains( $cell, 'admin.php?page=oac-students&amp;student=42' ), 'last sign-in links to the student on OAC Commerce → Students' );
 check( 'other' === Activity::column( 'other', 'role', 42 ), 'other columns untouched' );
 
 // Listing and filters.
 check( 3 === Activity::count( array() ) && array() === $wpdb->queries, 'count without filters' );
-Activity::rows( array( 'user_id' => '6096', 'event' => 'signed_in', 'search' => 'ravi_%' ), 2 );
+Activity::rows( array( 'user_id' => '6096', 'event' => array( 'signed_in', 'registered' ), 'search' => 'ravi_%' ), 2 );
 list( $sql, $args ) = end( $wpdb->queries );
-check( str_contains( $sql, 'user_id = %d AND event = %s AND email LIKE %s' ) && array( 6096, 'signed_in', '%ravi\_\%%', 50, 50 ) === $args, 'filters are prepared, LIKE escaped, page 2' );
-Activity::rows( array( 'event' => "x' OR 1=1" ) );
+check( str_contains( $sql, 'user_id = %d AND event IN (%s,%s) AND email LIKE %s' ) && array( 6096, 'signed_in', 'registered', '%ravi\_\%%', 50, 50 ) === $args, 'filters are prepared, LIKE escaped, page 2' );
+Activity::rows( array( 'event' => array( "x' OR 1=1" ) ) );
 check( 2 === count( end( $wpdb->queries )[1] ), 'unknown event filter ignored' );
-ob_start();
-$method = new \ReflectionMethod( Activity::class, 'table_markup' );
-$method->invoke( null, $wpdb->get_results( '' ), true );
-$html = ob_get_clean();
-check( str_contains( $html, '&lt;script&gt;x&lt;/script&gt;' ) && ! str_contains( $html, '<script>' ), 'details escaped' );
-check( str_contains( $html, '<strong>Terms accepted:</strong> yes' ) && str_contains( $html, '<strong>Changed:</strong> name, phone' ) && str_contains( $html, 'Details saved' ), 'details readable' );
+// Dates are site days (Asia/Kolkata): 1 Dec 00:00 IST is 30 Nov 18:30 UTC; "to" includes the whole day.
+Activity::rows( array( 'from' => '2026-12-01', 'to' => '2026-12-01' ) );
+list( $sql, $args ) = end( $wpdb->queries );
+check( str_contains( $sql, 'created_at >= %s AND created_at < %s' ) && array( '2026-11-30 18:30:00', '2026-12-01 18:30:00', 50, 0 ) === $args, 'date range in site time' );
+Activity::rows( array( 'from' => '2026-02-31', 'to' => "2026-01-01' --" ) );
+check( 2 === count( end( $wpdb->queries )[1] ), 'invalid dates ignored' );
 
+// REST: one page of the log.
+class Request {
+	public $q;
+	public function __construct( $q ) { $this->q = $q; }
+	public function get_query_params() { return $this->q; }
+}
+$out = Activity::rest_activity( new Request( array( 'perPage' => '999999', 'page' => '-3', 'event' => 'details_saved,bogus', 'search' => array( 'x' ) ) ) );
+list( $sql, $args ) = end( $wpdb->queries );
+check( array( 'details_saved', 5000, 0 ) === $args, 'export capped at 5000 rows; bad page, event and search ignored' );
+$row = $out['rows'][0];
+check( 3 === $out['total'] && 1 === $out['pages'] && 'Ananya' === $row['name'] && ! $row['gone'], 'rows carry the student name' );
+check( array( 'name' => '<script>x</script>', 'terms' => true, 'changed' => array( 'name', 'phone' ) ) === $row['data'] && 1798539830 === $row['at'], 'data decoded for the page (React escapes it); time as UTC timestamp' );
 echo "PASS: $checks student activity checks.\n";

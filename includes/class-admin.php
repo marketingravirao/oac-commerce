@@ -8,6 +8,7 @@ final class Admin {
 		'oac-dashboard' => 'Overview',
 		'oac-courses'   => 'Courses',
 		'oac-settings'  => 'Settings',
+		'oac-students'  => 'Students',
 		'oac-enquiries' => 'Enquiries',
 		'oac-sessions'  => 'Live Sessions',
 		'oac-diagnostics' => 'Diagnostics',
