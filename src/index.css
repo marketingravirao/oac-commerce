@@ -609,3 +609,25 @@
 #oac-admin .oac-enquiry-email small {
 	flex-basis: 100%;
 }
+
+/* Enquiries: tick boxes and the "Delete selected" bar. */
+#oac-admin :is(td, th)[data-col='Select'],
+#oac-admin th:first-child:has(> input[type='checkbox']) {
+	width: 36px;
+	padding-right: 0;
+}
+#oac-admin :is(td, th) > input[type='checkbox'] {
+	width: 16px;
+	height: 16px;
+	margin: 0;
+	accent-color: var(--accent);
+	cursor: pointer;
+}
+#oac-admin .oac-enquiry-bulk {
+	margin-left: auto;
+	gap: 8px;
+}
+#oac-admin .oac-enquiry-bulk > span {
+	font: 600 13px system-ui;
+	color: var(--ink);
+}

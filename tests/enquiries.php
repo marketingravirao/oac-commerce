@@ -322,4 +322,25 @@ verify( Enquiries::notify( 21 ) && '1' === $meta[21]['_oac_email_sent'] && 2 ===
 $meta[22] = array( '_oac_enquiry' => array( 'email' => 'not-an-email' ) );
 verify( ! Enquiries::notify( 22 ) && 3 === count( $mails ), 'nothing is sent without a valid sender' );
 
+// --- Delete
+final class Request {
+	public $body;
+	public function __construct( $body ) { $this->body = $body; }
+	public function get_json_params() { return $this->body; }
+}
+final class WP_Error_Double {
+	public $code;
+	public function __construct( $code ) { $this->code = $code; }
+}
+class_alias( WP_Error_Double::class, 'WP_Error' );
+$cleared = array();
+function wp_clear_scheduled_hook( $hook, $args ) { $GLOBALS['cleared'][] = $args; }
+function wp_delete_post( $id, $force ) { unset( $GLOBALS['meta'][ $id ] ); return $force ? (object) array( 'ID' => $id ) : false; }
+$result = Enquiries::rest_delete( new Request( array( 'ids' => array( 20, 21, 21, 999, '22', -1 ), 'revision' => 'r' ) ) );
+verify( array( 'result' => 'deleted', 'count' => 2 ) === $result, 'only existing enquiries are deleted, each once' );
+verify( ! isset( $meta[20] ) && ! isset( $meta[21] ) && isset( $meta[22] ), 'a string ID is ignored' );
+verify( array( array( 20 ), array( 21 ) ) === $cleared, 'a waiting send is cancelled' );
+verify( Enquiries::rest_delete( new Request( array( 'ids' => array() ) ) ) instanceof \WP_Error, 'an empty list is refused' );
+verify( Enquiries::rest_delete( new Request( array( 'ids' => range( 1, 501 ) ) ) ) instanceof \WP_Error, 'at most 500 at a time' );
+
 echo "PASS: $checks enquiry checks.\n";

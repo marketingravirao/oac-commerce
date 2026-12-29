@@ -9,7 +9,7 @@ import {
 	getSortedRowModel,
 	flexRender,
 } from '@tanstack/react-table';
-import { ArrowUpDown, Ellipsis, Inbox, Plug, RefreshCw, Search, Send } from 'lucide-react';
+import { ArrowUpDown, Ellipsis, Inbox, Plug, RefreshCw, Search, Send, Trash2 } from 'lucide-react';
 import { Badge, Button, Menu, Modal } from './ui';
 
 // Website enquiries (includes/class-enquiries.php): each one is saved here first, then sent to the
@@ -121,7 +121,11 @@ export default function Enquiries({ data, run, busy }) {
 	const [state, filter] = useState('all');
 	const [openId, open] = useState(null);
 	const [to, setTo] = useState(data.email || '');
+	const [picked, pick] = useState([]); // IDs ticked for "Delete selected".
+	const [doomed, condemn] = useState(null); // IDs waiting for the delete confirmation.
 	const all = data.rows;
+	const selected = picked.filter((id) => all.some((r) => r.id === id)); // Drops IDs already deleted.
+	const toggle = (ids, on) => pick((now) => (on ? [...new Set([...now, ...ids])] : now.filter((id) => !ids.includes(id))));
 	const unsent = all.filter((r) => !r.sent).length;
 	const rows = useMemo(() => {
 		const q = search.trim().toLowerCase();
@@ -132,6 +136,18 @@ export default function Enquiries({ data, run, busy }) {
 		);
 	}, [all, search, state]);
 	const cols = [
+		[
+			'Select',
+			null,
+			(r) => (
+				<input
+					type="checkbox"
+					aria-label={'Select enquiry from ' + (r.fields.name || 'unknown')}
+					checked={selected.includes(r.id)}
+					onChange={(e) => toggle([r.id], e.target.checked)}
+				/>
+			),
+		],
 		['Received', (r) => r.received, (r) => when(r.received)],
 		[
 			'From',
@@ -178,6 +194,7 @@ export default function Enquiries({ data, run, busy }) {
 										() => run('enquiries/retry', 'POST', { id: r.id }, 'Sent to HighLevel.'),
 									],
 							  ]),
+						['Delete', () => condemn([r.id])],
 					]}
 				>
 					<Ellipsis />
@@ -200,6 +217,16 @@ export default function Enquiries({ data, run, busy }) {
 		initialState: { pagination: { pageSize: 20, pageIndex: 0 }, sorting: [{ id: 'Received', desc: true }] },
 	});
 	const current = openId && all.find((r) => r.id === openId);
+	const pageIds = table.getRowModel().rows.map((r) => r.original.id);
+	const pageTicked = pageIds.length > 0 && pageIds.every((id) => selected.includes(id));
+	const remove = async () => {
+		const ids = doomed;
+		const count = ids.length + (ids.length === 1 ? ' enquiry' : ' enquiries');
+		if (await run('enquiries/delete', 'POST', { ids }, count + ' deleted from WordPress.')) {
+			toggle(ids, false);
+			condemn(null);
+		}
+	};
 	return (
 		<div>
 			<div className="line spread">
@@ -287,6 +314,16 @@ export default function Enquiries({ data, run, busy }) {
 						<option value="unsent">Not sent yet</option>
 						<option value="sent">In HighLevel</option>
 					</select>
+					{selected.length > 0 && (
+						<div className="line oac-enquiry-bulk">
+							<span>{selected.length} selected</span>
+							<Button onClick={() => pick([])}>Clear</Button>
+							<Button isDestructive disabled={busy} onClick={() => condemn(selected)}>
+								<Trash2 />
+								Delete selected
+							</Button>
+						</div>
+					)}
 				</div>
 				<div className="scroll" tabIndex={0} aria-label="Enquiries" role="region">
 					<table>
@@ -303,7 +340,15 @@ export default function Enquiries({ data, run, busy }) {
 												: undefined
 										}
 									>
-										{h.column.getCanSort() ? (
+										{h.id === 'Select' ? (
+											<input
+												type="checkbox"
+												aria-label="Select all enquiries on this page"
+												checked={pageTicked}
+												disabled={!pageIds.length}
+												onChange={(e) => toggle(pageIds, e.target.checked)}
+											/>
+										) : h.column.getCanSort() ? (
 											<button onClick={h.column.getToggleSortingHandler()}>
 												{h.id}
 												<ArrowUpDown />
@@ -348,6 +393,26 @@ export default function Enquiries({ data, run, busy }) {
 				</footer>
 			</div>
 			{current && <Details row={current} run={run} busy={busy} close={() => open(null)} />}
+			{doomed && (
+				<Modal
+					title={'Delete ' + doomed.length + (doomed.length === 1 ? ' enquiry?' : ' enquiries?')}
+					onRequestClose={() => condemn(null)}
+				>
+					<p>
+						{doomed.length === 1 ? 'This enquiry is' : 'These enquiries are'} deleted from WordPress for good. This
+						cannot be undone. Records already in HighLevel are not changed; delete them there if needed.
+					</p>
+					<div className="line">
+						<Button isDestructive disabled={busy} onClick={remove}>
+							<Trash2 />
+							{busy ? 'Deleting…' : 'Delete'}
+						</Button>
+						<Button disabled={busy} onClick={() => condemn(null)}>
+							Cancel
+						</Button>
+					</div>
+				</Modal>
+			)}
 		</div>
 	);
 }

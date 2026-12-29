@@ -795,6 +795,7 @@ final class Enquiries {
 			'enquiries/retry' => array( 'POST', 'retry' ),
 			'enquiries/setup' => array( 'POST', 'setup' ),
 			'enquiries/email' => array( 'POST', 'email' ),
+			'enquiries/delete' => array( 'POST', 'delete' ),
 		);
 		foreach ( $routes as $path => [ $method, $callback ] ) {
 			register_rest_route( Rest::NS, '/' . $path, array(
@@ -888,6 +889,30 @@ final class Enquiries {
 		}
 		$detail = GHL_API::$enquiry_error;
 		return self::rest_error( 'not_sent', 'Not sent: ' . self::error_text( $result ) . ( '' === $detail ? '' : ' HighLevel says: ' . $detail ) . ' It will be tried again automatically.', 502 );
+	}
+
+	/**
+	 * Delete enquiries from WordPress for good (body ids: [1, 2, …]). A send to HighLevel still
+	 * waiting is cancelled; records already in HighLevel are not touched.
+	 */
+	public static function rest_delete( $request ) {
+		$body = $request->get_json_params();
+		$ids = is_array( $body ) && is_array( $body['ids'] ?? null ) ? $body['ids'] : array();
+		$ids = array_values( array_unique( array_filter( $ids, static fn( $id ) => is_int( $id ) && $id > 0 ) ) );
+		if ( ! $ids || count( $ids ) > self::LIST_LIMIT ) {
+			return self::rest_error( 'invalid', 'Choose the enquiries to delete.', 400 );
+		}
+		$deleted = 0;
+		foreach ( $ids as $id ) {
+			if ( self::POST_TYPE !== get_post_type( $id ) ) {
+				continue;
+			}
+			wp_clear_scheduled_hook( self::SEND_HOOK, array( $id ) );
+			if ( wp_delete_post( $id, true ) ) {
+				++$deleted;
+			}
+		}
+		return array( 'result' => 'deleted', 'count' => $deleted );
 	}
 
 	/** Save where enquiries are emailed (body to: "a@x.com, b@y.com"). */
