@@ -4,7 +4,7 @@ namespace OAC\Commerce;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Website enquiries: the "Ask a question" forms on the home page and the course pages.
+ * Website enquiries: the "Ask a question" forms on the home page, the course pages and the Contact page.
  *
  * Each submission is saved in WordPress first (post type oac_enquiry, shown under
  * OAC Commerce → Enquiries), then sent to HighLevel in the background as one record of the
@@ -29,7 +29,7 @@ final class Enquiries {
 	public const ASSOCIATION_KEY = 'enquiry_contact';
 	private const SCHEMA_OPTION = 'oac_enquiry_schema';
 	// Raise when FIELDS changes, so the next send adds the new fields in HighLevel.
-	private const SCHEMA_VERSION = 1;
+	private const SCHEMA_VERSION = 2; // 2: form and topic.
 	private const SEND_HOOK = 'oac_enquiry_send';
 	private const SWEEP_HOOK = 'oac_enquiry_sweep';
 	private const MAX_DELAY = 6 * 3600;
@@ -42,6 +42,8 @@ final class Enquiries {
 		'email'        => array( 'Email', 'TEXT' ),
 		'whatsapp'     => array( 'WhatsApp', 'TEXT' ),
 		'country'      => array( 'Country', 'TEXT' ),
+		'form'         => array( 'Form', 'TEXT' ),
+		'topic'        => array( 'Question is about', 'TEXT' ),
 		'experience'   => array( 'Experience with Jyotisha', 'TEXT' ),
 		'goal'         => array( 'Goal', 'TEXT' ),
 		'course'       => array( 'Course', 'TEXT' ),
@@ -52,6 +54,19 @@ final class Enquiries {
 	);
 
 	private const CHOICES = array(
+		// The form each enquiry came from (the theme's hidden field oac_form).
+		'form' => array(
+			'home'    => 'Home page',
+			'course'  => 'Course page',
+			'contact' => 'Contact page',
+		),
+		'topic' => array(
+			'course'       => 'Choosing a course',
+			'certificate'  => 'Certificate or diploma',
+			'organisation' => 'Learning for an organisation',
+			'purchase'     => 'A course I have bought',
+			'other'        => 'Something else',
+		),
 		'experience' => array(
 			'none'       => 'None yet',
 			'basics'     => 'I know the basics',
@@ -152,11 +167,18 @@ final class Enquiries {
 		$question = is_string( $input['question'] ?? null ) ? sanitize_textarea_field( $input['question'] ) : '';
 		$experience = $input['experience'] ?? '';
 		$goal = $input['goal'] ?? '';
+		// Which form sent it. Pages cached from before the field existed send none.
+		$form = $input['oac_form'] ?? null;
+		// Only the Contact form asks for the topic, and there the question is required.
+		$topic = $input['topic'] ?? null;
 		if ( null === $name || '' === $name || '' === $email || ! is_email( $email ) || strlen( $email ) > 254
 			|| null === $whatsapp || ( '' !== $whatsapp && ! preg_match( '/^\+?[0-9()\-.\s]{6,30}$/D', $whatsapp ) )
 			|| null === $country || null === $course || mb_strlen( $question ) > 3000
 			|| ! is_string( $experience ) || ! isset( self::CHOICES['experience'][ $experience ] )
-			|| ! is_string( $goal ) || ! isset( self::CHOICES['goal'][ $goal ] ) ) {
+			|| ! is_string( $goal ) || ! isset( self::CHOICES['goal'][ $goal ] )
+			|| ( null !== $form && ( ! is_string( $form ) || ! isset( self::CHOICES['form'][ $form ] ) ) )
+			|| ( null !== $topic && ( ! is_string( $topic ) || ! isset( self::CHOICES['topic'][ $topic ] ) ) )
+			|| ( ( 'contact' === $form || null !== $topic ) && '' === trim( $question ) ) ) {
 			return 'invalid';
 		}
 		if ( empty( $input['consent'] ) ) {
@@ -167,6 +189,8 @@ final class Enquiries {
 			'email'      => $email,
 			'whatsapp'   => $whatsapp,
 			'country'    => $country,
+			'form'       => null === $form ? '' : self::CHOICES['form'][ $form ],
+			'topic'      => null === $topic ? '' : self::CHOICES['topic'][ $topic ],
 			'experience' => self::CHOICES['experience'][ $experience ],
 			'goal'       => self::CHOICES['goal'][ $goal ],
 			'course'     => '' === $course ? 'Other' : $course,

@@ -21,6 +21,8 @@ const labels = {
 	email: 'Email',
 	whatsapp: 'WhatsApp',
 	country: 'Country',
+	form: 'Form',
+	topic: 'Question is about',
 	experience: 'Experience with Jyotisha',
 	goal: 'Goal',
 	course: 'Course',

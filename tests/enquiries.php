@@ -119,6 +119,17 @@ verify( 'invalid' === Enquiries::validate( array( 'goal' => array( 'x' ) ) + $va
 verify( 'invalid' === Enquiries::validate( array( 'whatsapp' => 'call me' ) + $valid ), 'bad WhatsApp number is refused' );
 verify( is_array( Enquiries::validate( array( 'whatsapp' => '' ) + $valid ) ), 'WhatsApp is optional' );
 verify( 'invalid' === Enquiries::validate( array( 'name' => str_repeat( 'a', 101 ) ) + $valid ), 'long name is refused' );
+verify( '' === $data['topic'], 'forms without a topic store none' );
+verify( 'Certificate or diploma' === Enquiries::validate( array( 'topic' => 'certificate' ) + $valid )['topic'], 'topic is stored as its label' );
+verify( 'invalid' === Enquiries::validate( array( 'topic' => 'refund' ) + $valid ), 'unknown topic is refused' );
+verify( 'invalid' === Enquiries::validate( array( 'topic' => 'course', 'question' => '  ' ) + $valid ), 'with a topic the question is required' );
+verify( is_array( Enquiries::validate( array( 'question' => '' ) + $valid ) ), 'without a topic the question is optional' );
+verify( '' === $data['form'], 'a form that names none stores none' );
+verify( 'Home page' === Enquiries::validate( array( 'oac_form' => 'home' ) + $valid )['form'], 'form is stored as its label' );
+verify( 'Contact page' === Enquiries::validate( array( 'oac_form' => 'contact', 'topic' => 'other' ) + $valid )['form'], 'contact form is named' );
+verify( 'invalid' === Enquiries::validate( array( 'oac_form' => 'popup' ) + $valid ), 'unknown form is refused' );
+verify( 'invalid' === Enquiries::validate( array( 'oac_form' => 'contact', 'question' => '' ) + $valid ), 'the contact form needs a question' );
+verify( is_array( Enquiries::validate( array( 'oac_form' => 'course', 'question' => '' ) + $valid ) ), 'the course form does not' );
 $no_consent = $valid;
 unset( $no_consent['consent'] );
 verify( 'consent' === Enquiries::validate( $no_consent ), 'consent is required' );
@@ -129,7 +140,7 @@ $schema = Enquiries::schema();
 verify( is_array( $schema ) && 'OBJ1' === $schema['object_id'] && 'ASSOC1' === $schema['association_id'], 'setup returns the object and association' );
 verify( 1 === GHL_API::count( 'POST /objects/' ), 'object created once' );
 verify( 1 === GHL_API::count( 'POST /custom-fields/folder' ), 'one field folder created' );
-verify( 10 === GHL_API::count( 'POST /custom-fields/' ), 'all ten fields created' );
+verify( 12 === GHL_API::count( 'POST /custom-fields/' ), 'all twelve fields created' );
 $keys = array_map( static fn( $call ) => $call[1]['fieldKey'], array_filter( GHL_API::$calls, static fn( $call ) => 'POST /custom-fields/' === $call[0] ) );
 verify( in_array( 'custom_objects.enquiry.question', $keys, true ), 'field keys carry the object key' );
 verify( 1 === GHL_API::count( 'POST /associations/' ), 'association created once' );
@@ -145,7 +156,7 @@ verify( array() === GHL_API::$calls, 'with the flag saved, setup makes no reques
 $setup();
 GHL_API::$answers['GET /objects/'] = (object) array( 'objects' => array( (object) array( 'key' => Enquiries::OBJECT_KEY, 'id' => 'OBJ1' ) ) );
 GHL_API::$answers['GET /custom-fields/object-key/custom_objects.enquiry'] = (object) array(
-	'fields' => array_map( static fn( $key ) => (object) array( 'fieldKey' => 'custom_objects.enquiry.' . $key ), array( 'email', 'whatsapp', 'country', 'experience', 'goal', 'course', 'question', 'page', 'submitted_at', 'wp_id' ) ),
+	'fields' => array_map( static fn( $key ) => (object) array( 'fieldKey' => 'custom_objects.enquiry.' . $key ), array( 'email', 'whatsapp', 'country', 'form', 'topic', 'experience', 'goal', 'course', 'question', 'page', 'submitted_at', 'wp_id' ) ),
 	'folders' => array( (object) array( 'id' => 'FOLDER1' ) ),
 );
 GHL_API::$answers['GET /associations/'] = (object) array( 'associations' => array( (object) array( 'key' => Enquiries::ASSOCIATION_KEY, 'id' => 'ASSOC1' ) ) );
@@ -161,7 +172,7 @@ GHL_API::$answers['GET /custom-fields/object-key/custom_objects.enquiry'] = (obj
 );
 verify( is_array( Enquiries::schema() ), 'setup with an existing object' );
 verify( 0 === GHL_API::count( 'POST /objects/' ), 'existing object reused' );
-verify( 9 === GHL_API::count( 'POST /custom-fields/' ), 'only the nine missing fields are added' );
+verify( 11 === GHL_API::count( 'POST /custom-fields/' ), 'only the eleven missing fields are added' );
 verify( 'FOLDER9' === GHL_API::$calls[2][1]['parentId'], 'existing folder reused' );
 
 // A different location sets up again; a failure saves no flag.
