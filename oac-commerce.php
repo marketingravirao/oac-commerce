@@ -2,7 +2,7 @@
 /**
  * Plugin Name: OAC Commerce
  * Description: HighLevel course catalogue, cart, checkout and enrolment for Online Astrology Classes.
- * Version: 1.0.24
+ * Version: 1.0.25
  * Requires at least: 6.3
  * Requires PHP: 8.0
  * Text Domain: oac-commerce
@@ -12,11 +12,11 @@ namespace OAC\Commerce;
 
 defined( 'ABSPATH' ) || exit;
 
-const VERSION = '1.0.24';
+const VERSION = '1.0.25';
 const PLUGIN_FILE = __FILE__;
 
 require_once __DIR__ . '/includes/course-type.php';
-foreach ( array( 'course-pages', 'config', 'enrolment', 'verification', 'ghl-api', 'mappings', 'catalogue', 'operations', 'enrolment-processor', 'payment-webhook', 'rest', 'checkout', 'profile', 'account', 'cart', 'enquiries', 'crypto', 'sessions', 'zoom' ) as $module ) {
+foreach ( array( 'course-pages', 'config', 'enrolment', 'verification', 'ghl-api', 'mappings', 'catalogue', 'operations', 'enrolment-processor', 'payment-webhook', 'rest', 'checkout', 'profile', 'leads', 'account', 'cart', 'enquiries', 'crypto', 'sessions', 'zoom' ) as $module ) {
 	require_once __DIR__ . '/includes/class-' . $module . '.php';
 }
 unset( $module );
@@ -32,6 +32,7 @@ if ( function_exists( 'register_activation_hook' ) ) {
 }
 add_filter( 'show_admin_bar', array( Account::class, 'toolbar_visible' ), 100 );
 add_action( 'init', array( Account::class, 'register' ) );
+add_action( 'init', array( Leads::class, 'register' ) );
 add_action( 'init', array( Enquiries::class, 'register' ) );
 add_action( 'init', array( Sessions::class, 'register' ) );
 Zoom::register();

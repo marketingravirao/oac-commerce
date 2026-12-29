@@ -87,6 +87,8 @@ final class Profile {
 			update_user_meta( $user_id, self::MARKETING, $marketing ? '1' : '0' );
 			update_user_meta( $user_id, self::MARKETING_AT, $now );
 		}
+		// Leads sends the student to HighLevel in the background.
+		do_action( 'oac_commerce_profile_saved', $user_id );
 		return self::get( $user_id );
 	}
 

@@ -135,6 +135,22 @@ final class GHL_API {
 		return self::request( $path, self::LOCATION_VERSION, $method, $body, true, true );
 	}
 
+	// HighLevel's own message for the last refused lead request, for WP Admin. Never holds the token.
+	public static $lead_error = '';
+
+	// Website registrations as HighLevel contacts (class-leads.php). Contacts only; only that class constructs paths.
+	public static function lead_request( string $path, string $method, array $body = array() ) {
+		self::$enquiry_error = '';
+		self::$lead_error = '';
+		if ( ! Config::enquiry_context() || ! in_array( $method, array( 'GET', 'POST', 'PUT', 'DELETE' ), true )
+			|| 0 !== strpos( $path, '/contacts/' ) || false !== strpos( $path, '..' ) ) {
+			return 'blocked';
+		}
+		$result = self::request( $path, self::LOCATION_VERSION, $method, $body, true, true );
+		self::$lead_error = self::$enquiry_error;
+		return $result;
+	}
+
 	public static function checkout_payment_status( array $session, string $email ): array {
 		if ( ! Config::active() || ! is_email( $email ) || ! self::valid_checkout_session_items( $session ) ) {
 			return array( 'status' => 'review' );

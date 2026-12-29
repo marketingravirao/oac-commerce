@@ -6,6 +6,7 @@ defined( 'ABSPATH' ) || exit;
 final class Account {
 	private const ROLE = 'oac_customer';
 	private const SESSION_DAYS = 30;
+	private const LOOKUPS_PER_HOUR = 30;
 
 	public static function register(): void {
 		add_role( self::ROLE, 'OAC Customer', array( 'read' => true ) );
@@ -99,6 +100,10 @@ final class Account {
 			wp_send_json( array( 'status' => 400, 'error' => 'Enter a valid email address.' ), 400 );
 		}
 		if ( 'send' === $op ) {
+			// The "I'm a student" tab: no code for an email we have never seen. The Register tab skips this.
+			if ( 'signin' === ( $input['intent'] ?? '' ) && ! self::known( $email ) ) {
+				wp_send_json( array( 'status' => 200, 'message' => 'not_found' ) );
+			}
 			$message = Verification::send_challenge( $email );
 			wp_send_json( array(
 				'status' => in_array( $message, array( 'sent', 'wait', 'invalid', 'retry' ), true ) ? 200 : 400,
@@ -151,6 +156,27 @@ final class Account {
 		delete_transient( 'oac_account_state_' . $user_id );
 		self::course_states( array_keys( Catalogue::storefront() ), true );
 		wp_send_json( self::state() );
+	}
+
+	/**
+	 * A WordPress account or a HighLevel contact exists for this email.
+	 * When HighLevel cannot answer, or this address has looked up too many emails, it counts as known:
+	 * the normal code limits then apply and nobody is wrongly turned away.
+	 */
+	private static function known( string $email ): bool {
+		if ( get_user_by( 'email', $email ) ) {
+			return true;
+		}
+		$key = 'oac_lookup_' . hash( 'sha256', wp_salt( 'auth' ) . '|' . ( $_SERVER['REMOTE_ADDR'] ?? 'unknown' ) );
+		$times = array_filter( (array) get_transient( $key ), static function ( $t ) {
+			return is_int( $t ) && $t > time() - 3600;
+		} );
+		if ( count( $times ) >= self::LOOKUPS_PER_HOUR ) {
+			return true;
+		}
+		$times[] = time();
+		set_transient( $key, array_values( $times ), 3600 );
+		return 'new' !== ( GHL_API::resolve_contact( $email )['status'] ?? '' );
 	}
 
 	private static function secure_login( int $user_id ): void {

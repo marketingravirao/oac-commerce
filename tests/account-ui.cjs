@@ -126,6 +126,24 @@ const {execFileSync} = require('node:child_process');
     await page.waitForFunction(()=>!document.querySelector('[data-oac-auth-verify] [name=code]').disabled);
     await page.click('[data-oac-change]');
     assert(!await page.$eval('[data-oac-auth-register]',el=>el.hidden) && await page.$eval(form+'[name=name]',el=>el.value)==='Ravi','change email returns to the filled registration form');
+    // Sign-in with an unknown email: no code step; a prompt switches to Register with the email filled in.
+    await page.setContent('<!doctype html><meta charset="utf-8">'+html);
+    await page.evaluate(()=>{window.oacAuth={authenticated:false,nonce:'guest',loginUrl:'/login/',accountUrl:'/my-account/'};window.sent=[];
+     window.fetch=async(_,a)=>{if(a.body.get('action')!=='oac_account')return {ok:false,json:async()=>({})};window.sent.push(Object.fromEntries(a.body));return {ok:true,json:async()=>({message:a.body.get('intent')==='signin'?'not_found':'sent'})};};});
+    await page.addScriptTag({path:'../oac-theme/assets/js/customer-auth.js'});
+    await page.click('[data-oac-tab=signin]');
+    await page.type('[data-oac-auth-send] [name=email]','nobody@example.test');
+    await page.click('[data-oac-auth-send] button[type=submit]');
+    await page.waitForSelector('[data-oac-not-found]:not([hidden])');
+    assert.equal(await page.evaluate(()=>window.sent[0].intent),'signin');
+    assert(await page.$eval('[data-oac-auth-verify]',el=>el.hidden) && !await page.$eval('[data-oac-auth-send]',el=>el.hidden),'stays on the email step');
+    assert.match(await page.$eval('[data-oac-not-found]',el=>el.textContent),/Email not found\.\s+Please register to continue\./);
+    await page.screenshot({path:'node_modules/.cache/not-found.png'});
+    await page.click('[data-oac-to-register]');
+    assert(!await page.$eval('[data-oac-auth-register]',el=>el.hidden),'register tab opened');
+    assert.equal(await page.$eval(form+'[name=email]',el=>el.value),'nobody@example.test','email carried over');
+    await page.click('[data-oac-tab=signin]');
+    assert(await page.$eval('[data-oac-not-found]',el=>el.hidden),'message cleared when switching back');
    }
    for(const width of [360,1280]){
     await page.setViewport({width,height:850});

@@ -12,11 +12,12 @@ class Config {
 	public const HOST = 'onlineastrologyclasses.com';
 }
 class GHL_API {
-	public static function resolve_contact( $email ) { return array( 'status' => $GLOBALS['resolution'] ); }
+	public static function resolve_contact( $email ) { $GLOBALS['lookups'] = ( $GLOBALS['lookups'] ?? 0 ) + 1; return array( 'status' => $GLOBALS['resolution'] ); }
 	public static function eligibility( $email, $keys ) { return array_fill_keys( $keys, 'eligible' ); }
 }
 class Verification {
 	public static function verify_challenge( $email, $code ) { return '123456' === $code; }
+	public static function send_challenge( $email ) { $GLOBALS['codes'][] = $email; return 'sent'; }
 }
 class Catalogue {
 	public static function storefront() { return array( 'demo' => array() ); }
@@ -31,7 +32,9 @@ function wp_unslash( $data ) { return $data; }
 function wp_verify_nonce( $nonce, $key ) { return 'valid' === $nonce; }
 function is_email( $value ) { return filter_var( $value, FILTER_VALIDATE_EMAIL ); }
 function is_user_logged_in() { return ! empty( $GLOBALS['signed'] ); }
-function get_user_by( $field, $email ) { return wp_get_current_user(); }
+function get_user_by( $field, $email ) { return in_array( $email, $GLOBALS['strangers'] ?? array(), true ) ? false : wp_get_current_user(); }
+function wp_salt( $scheme ) { return 'salt'; }
+function do_action( $hook, ...$args ) { $GLOBALS['fired'][] = array( $hook, $args ); }
 function wp_get_current_user() { return get_userdata( $GLOBALS['uid'] ); }
 function get_user_meta( $id, $key, $single ) { return $GLOBALS['meta'][ $id ][ $key ] ?? ''; }
 function update_user_meta( $id, $key, $value ) { $GLOBALS['meta'][ $id ][ $key ] = $value; }
@@ -56,7 +59,7 @@ function get_transient( $key ) { return $GLOBALS['states'] ?? false; }
 function wp_update_user( $data ) { $GLOBALS['profile'] = $data; $GLOBALS['names'][ $data['ID'] ] = $data['first_name']; return $data['ID']; }
 function is_wp_error( $result ) { return false; }
 function submit( $op, $fields = array() ) {
-	$_POST = array( 'op' => $op, 'email' => 'student@example.test' ) + $fields;
+	$_POST = $fields + array( 'op' => $op, 'email' => 'student@example.test' );
 	try { Account::endpoint(); } catch ( Result $e ) { return $e->data; }
 }
 
@@ -112,6 +115,30 @@ check( isset( submit( 'verify', $valid )['error'] ) && ! is_user_logged_in(), 's
 $uid = 42;
 check( submit( 'verify', $valid )['authenticated'] && is_user_logged_in(), 'student login' );
 check( 'eligible' === submit( 'state' )['courses']['demo'], 'student state' );
+// Sign-in tab: an email we have never seen gets no code.
+$signed_before = $GLOBALS['signed'];
+$GLOBALS['signed'] = 0;
+$strangers = array( 'new@example.test' );
+$resolution = 'new';
+$codes = array();
+$stranger = array( 'email' => 'new@example.test', 'intent' => 'signin' );
+check( 'not_found' === submit( 'send', $stranger )['message'] && ! $codes, 'unknown email: no code, not_found' );
+check( 'sent' === submit( 'send', array( 'intent' => 'register' ) + $stranger )['message'] && array( 'new@example.test' ) === $codes, 'register tab sends a code to a new email' );
+check( 'sent' === submit( 'send', array( 'email' => 'new@example.test' ) )['message'], 'older pages without intent keep working' );
+$resolution = 'existing';
+check( 'sent' === submit( 'send', $stranger )['message'], 'HighLevel contact without an account can sign in' );
+$resolution = 'ambiguous';
+check( 'sent' === submit( 'send', $stranger )['message'], 'HighLevel unavailable: not turned away' );
+$resolution = 'new';
+$lookups = 0;
+check( 'sent' === submit( 'send', array( 'intent' => 'signin' ) )['message'] && 0 === $lookups, 'WordPress account: known without asking HighLevel' );
+$states = array();
+$lookups = 0;
+for ( $i = 0; $i < 35; $i++ ) { submit( 'send', $stranger ); }
+check( 30 === $lookups && 'sent' === submit( 'send', $stranger )['message'], 'lookups limited per address; after that the code limits apply' );
+$states = array();
+$GLOBALS['signed'] = $signed_before;
+$resolution = 'new';
 $signed_in = submit( 'state' );
 check( false === $signed_in['profile_complete'], 'new student must add details' );
 check( 'nonce-42-session-42' === $signed_in['nonce'], 'details nonce belongs to the new session' );
@@ -127,6 +154,7 @@ check( $saved['profile_complete'] && 'Ananya Rao' === $saved['name'] && 42 === $
 check( '+919876543210' === $meta[42]['oac_phone'] && 'Karnataka' === $meta[42]['oac_region'], 'phone normalised, state stored' );
 check( Profile::TERMS_VERSION === $meta[42]['oac_terms_version'] && '' !== $meta[42]['oac_terms_accepted_at'], 'terms acceptance recorded' );
 check( '0' === $meta[42]['oac_marketing_consent'], 'marketing consent never assumed' );
+check( array( 'oac_commerce_profile_saved', array( 42 ) ) === end( $fired ), 'saved details queue the HighLevel lead' );
 $moved = submit( 'details', array( 'country' => 'GB', 'phone' => '+44 7700 900123', 'marketing' => '1', 'terms' => '' ) + $details );
 check( $moved['profile_complete'] && '' === $meta[42]['oac_region'] && '1' === $meta[42]['oac_marketing_consent'], 'terms not asked again; state cleared outside India' );
 check( 400 === submit( 'details', array( 'country' => 'GB', 'phone' => '07700 900123' ) + $details )['status'], 'international number needs country code' );
