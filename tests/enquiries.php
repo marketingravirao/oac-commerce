@@ -86,6 +86,12 @@ if ( ! function_exists( 'mb_strlen' ) ) {
 }
 function is_email( $value ) { return false !== filter_var( $value, FILTER_VALIDATE_EMAIL ); }
 
+$mails = array();
+$mail_result = true;
+function wp_mail( $to, $subject, $body, $headers ) { $GLOBALS['mails'][] = array( $to, $subject, $body, $headers ); return $GLOBALS['mail_result']; }
+function wp_date( $format, $time ) { return gmdate( $format, $time ); }
+function admin_url( $path ) { return 'https://example.com/wp-admin/' . $path; }
+
 require dirname( __DIR__ ) . '/includes/class-enquiries.php';
 
 $setup = static function () {
@@ -273,5 +279,37 @@ $r = Enquiries::send( 9 );
 verify( 'transport' === $r && 'failed' === $meta[9]['_oac_ghl_status'] && 1 === count( $events ), 'still retried after many attempts' );
 verify( $events[0][0] <= time() + 6 * 3600 && $events[0][0] >= time() + 6 * 3600 - 5, 'the delay stops growing at 6 hours' );
 verify( 'transport' === Enquiries::send( 9 ) && 1 === count( $events ), 'a waiting retry is not scheduled twice' );
+
+// --- Email
+verify( array( 'support@onlineastrologyclasses.com' ) === Enquiries::recipients(), 'support@ until addresses are saved' );
+verify( array( 'a@example.com', 'b@example.com' ) === Enquiries::parse_recipients( ' a@example.com, b@example.com;a@example.com ' ), 'addresses are split, trimmed and deduplicated' );
+verify( null === Enquiries::parse_recipients( 'a@example.com, nope' ), 'an invalid address refuses the list' );
+verify( null === Enquiries::parse_recipients( ' , ' ), 'an empty list is refused' );
+verify( null === Enquiries::parse_recipients( 'a@x.com,b@x.com,c@x.com,d@x.com,e@x.com,f@x.com' ), 'at most five addresses' );
+verify( ! Enquiries::save_recipients( 'nope' ) && array( 'support@onlineastrologyclasses.com' ) === Enquiries::recipients(), 'a refused list changes nothing' );
+verify( Enquiries::save_recipients( 'team@example.com' ) && array( 'team@example.com' ) === Enquiries::recipients(), 'saved addresses are used' );
+
+$meta[20] = array( '_oac_enquiry' => array(
+	'name' => 'Asha Rao', 'email' => 'asha@example.com', 'whatsapp' => '', 'country' => 'India', 'form' => 'Contact page',
+	'topic' => 'Choosing a course', 'experience' => 'None yet', 'goal' => 'Not sure yet', 'course' => 'Other',
+	'question' => "Where do I start?\nThanks", 'page' => 'https://example.com/contact-us/', 'submitted_at' => '2026-12-29T06:00:00+00:00',
+) );
+[ $subject, $body, $headers ] = Enquiries::message( 20 );
+verify( 'Website enquiry (Contact page): Asha Rao' === $subject, 'subject names the form and the sender' );
+verify( array( 'Reply-To: asha@example.com' ) === $headers, 'replies go to the sender' );
+verify( false !== strpos( $body, "Question is about: Choosing a course\n" ) && false !== strpos( $body, "Question:\nWhere do I start?\nThanks" ), 'body has the answers and the question' );
+verify( false === strpos( $body, 'WhatsApp:' ) && false === strpos( $body, 'wp_id' ), 'empty and internal fields are left out' );
+
+$mails = array();
+$mail_result = true;
+verify( Enquiries::notify( 20 ) && 1 === count( $mails ) && array( 'team@example.com' ) === $mails[0][0], 'notify emails the recipients' );
+verify( '1' === $meta[20]['_oac_email_sent'] && Enquiries::notify( 20 ) && 1 === count( $mails ), 'an enquiry is emailed once' );
+$meta[21] = array( '_oac_enquiry' => $meta[20]['_oac_enquiry'] );
+$mail_result = false;
+verify( ! Enquiries::notify( 21 ) && '0' === $meta[21]['_oac_email_sent'] && 1 === $meta[21]['_oac_email_tries'], 'a failed email is marked for the sweep' );
+$mail_result = true;
+verify( Enquiries::notify( 21 ) && '1' === $meta[21]['_oac_email_sent'] && 2 === $meta[21]['_oac_email_tries'], 'the retry sends it' );
+$meta[22] = array( '_oac_enquiry' => array( 'email' => 'not-an-email' ) );
+verify( ! Enquiries::notify( 22 ) && 3 === count( $mails ), 'nothing is sent without a valid sender' );
 
 echo "PASS: $checks enquiry checks.\n";

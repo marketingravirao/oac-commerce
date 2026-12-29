@@ -29,6 +29,11 @@ const labels = {
 	question: 'Question',
 	page: 'Sent from page',
 };
+const emailed = {
+	1: 'Sent',
+	0: 'Not sent yet. It is tried again every hour.',
+	'': 'Not emailed (received before enquiry emails began).',
+};
 const states = {
 	sent: ['In HighLevel', { good: true }],
 	waiting: ['Waiting to send', {}],
@@ -55,6 +60,8 @@ function Details({ row, run, busy, close }) {
 					<dd>{when(row.received)}</dd>
 				</div>
 			</dl>
+			<h3>Email</h3>
+			<p>{emailed[row.emailed] || emailed['']}</p>
 			<h3>HighLevel</h3>
 			<p>
 				<State row={row} />
@@ -113,6 +120,7 @@ export default function Enquiries({ data, run, busy }) {
 	const [search, query] = useState('');
 	const [state, filter] = useState('all');
 	const [openId, open] = useState(null);
+	const [to, setTo] = useState(data.email || '');
 	const all = data.rows;
 	const unsent = all.filter((r) => !r.sent).length;
 	const rows = useMemo(() => {
@@ -236,6 +244,27 @@ export default function Enquiries({ data, run, busy }) {
 					? 'The Enquiry object is not set up yet. It is set up with the next enquiry, or now with "Set up in HighLevel". Enquiries are kept here meanwhile.'
 					: 'Save the location ID under Settings first. Enquiries are kept here meanwhile.'}
 			</p>
+			<form
+				className="line"
+				onSubmit={(e) => {
+					e.preventDefault();
+					run('enquiries/email', 'POST', { to }, 'Enquiries will be emailed to ' + to.trim() + '.');
+				}}
+			>
+				<label htmlFor="oac-enquiry-email">Email every enquiry to</label>
+				<input
+					id="oac-enquiry-email"
+					className="regular-text"
+					type="text"
+					value={to}
+					onChange={(e) => setTo(e.target.value)}
+					aria-describedby="oac-enquiry-email-help"
+				/>
+				<Button type="submit" disabled={busy || !to.trim() || to.trim() === data.email}>
+					Save
+				</Button>
+				<small id="oac-enquiry-email-help">Up to 5 addresses, separated by commas. Replies go to the sender.</small>
+			</form>
 			{data.limited && (
 				<Notice status="info" isDismissible={false}>
 					Showing the latest 500 enquiries.

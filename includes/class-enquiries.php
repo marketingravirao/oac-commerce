@@ -21,6 +21,10 @@ defined( 'ABSPATH' ) || exit;
  * An enquiry that is not in HighLevel is sent again until it is: after 5, 10, 20 … minutes, then
  * every 6 hours, with an hourly sweep as a safety net. Each step is saved, so a retry continues
  * where the last attempt stopped.
+ *
+ * Each enquiry is also emailed, as it arrives, to the addresses set on the Enquiries page (by
+ * default support@onlineastrologyclasses.com), with Reply-To set to the sender. An email that
+ * fails is tried again by the hourly sweep, up to EMAIL_TRIES times.
  */
 final class Enquiries {
 	public const POST_TYPE = 'oac_enquiry';
@@ -36,6 +40,10 @@ final class Enquiries {
 	private const RATE_LIMIT = 5; // Submissions per address in RATE_WINDOW.
 	private const RATE_WINDOW = 600;
 	private const LIST_LIMIT = 500;
+	private const EMAIL_OPTION = 'oac_enquiry_email';
+	private const EMAIL_DEFAULT = 'support@onlineastrologyclasses.com';
+	private const EMAIL_MAX = 5; // Addresses.
+	private const EMAIL_TRIES = 10;
 
 	// Fields of the Enquiry object besides its primary field, name. Keys are HighLevel field keys.
 	private const FIELDS = array(
@@ -149,6 +157,7 @@ final class Enquiries {
 		update_post_meta( $id, '_oac_enquiry', $data );
 		update_post_meta( $id, '_oac_ghl_status', 'pending' );
 		update_post_meta( $id, '_oac_ghl_attempts', 0 );
+		self::notify( (int) $id );
 		self::queue( (int) $id, 0 );
 		self::respond( 'sent', $back, $ajax );
 	}
@@ -600,13 +609,105 @@ final class Enquiries {
 		return array_map( 'intval', get_posts( $query ) );
 	}
 
-	/** Hourly safety net: anything not in HighLevel and with no send waiting is sent now. */
+	/** Hourly safety net: anything not in HighLevel and with no send waiting is sent now; failed emails are sent again. */
 	public static function sweep(): void {
 		foreach ( self::unsent( 20, true ) as $id ) {
 			if ( ! wp_next_scheduled( self::SEND_HOOK, array( $id ) ) ) {
 				self::send( $id );
 			}
 		}
+		$failed = get_posts( array(
+			'post_type'      => self::POST_TYPE,
+			'post_status'    => 'any',
+			'fields'         => 'ids',
+			'posts_per_page' => 20,
+			'meta_query'     => array( array( 'key' => '_oac_email_sent', 'value' => '0' ) ),
+			'no_found_rows'  => true,
+		) );
+		foreach ( $failed as $id ) {
+			if ( (int) get_post_meta( (int) $id, '_oac_email_tries', true ) < self::EMAIL_TRIES ) {
+				self::notify( (int) $id );
+			}
+		}
+	}
+
+	// ---------------------------------------------------------------- Email
+
+	/** Where enquiries are emailed: the saved addresses, or support@ until any are saved. */
+	public static function recipients(): array {
+		$saved = get_option( self::EMAIL_OPTION, null );
+		$list = is_string( $saved ) ? self::parse_recipients( $saved ) : null;
+		return $list ?: array( self::EMAIL_DEFAULT );
+	}
+
+	/** @return array|null The addresses in "a@x.com, b@y.com", or null if any is invalid or there are none or too many. */
+	public static function parse_recipients( string $value ): ?array {
+		$list = array_values( array_unique( array_filter( array_map( 'trim', preg_split( '/[,;\s]+/', $value ) ) ) ) );
+		if ( ! $list || count( $list ) > self::EMAIL_MAX ) {
+			return null;
+		}
+		foreach ( $list as $address ) {
+			if ( ! is_email( $address ) || sanitize_email( $address ) !== $address ) {
+				return null;
+			}
+		}
+		return $list;
+	}
+
+	public static function save_recipients( string $value ): bool {
+		$list = self::parse_recipients( $value );
+		if ( null === $list ) {
+			return false;
+		}
+		update_option( self::EMAIL_OPTION, implode( ', ', $list ), false );
+		return true;
+	}
+
+	/** The email for one enquiry: array( subject, body, headers ), or null. */
+	public static function message( int $post_id ): ?array {
+		$data = get_post_meta( $post_id, '_oac_enquiry', true );
+		if ( ! is_array( $data ) || ! is_string( $data['email'] ?? null ) || ! is_email( $data['email'] ) ) {
+			return null;
+		}
+		$name = (string) ( $data['name'] ?? '' );
+		$form = (string) ( $data['form'] ?? '' );
+		$lines = array( 'Name: ' . $name );
+		foreach ( self::FIELDS as $key => [ $label ] ) {
+			$value = (string) ( $data[ $key ] ?? '' );
+			if ( '' !== $value && ! in_array( $key, array( 'question', 'submitted_at', 'wp_id' ), true ) ) {
+				$lines[] = $label . ': ' . $value;
+			}
+		}
+		$time = strtotime( (string) ( $data['submitted_at'] ?? '' ) );
+		if ( $time ) {
+			$lines[] = 'Received: ' . wp_date( 'j F Y, H:i', $time );
+		}
+		$question = trim( (string) ( $data['question'] ?? '' ) );
+		$body = "A new enquiry from the website.\n\n" . implode( "\n", $lines )
+			. "\n\nQuestion:\n" . ( '' === $question ? '(none)' : $question )
+			. "\n\nReply to this email to answer " . $name . ' at ' . $data['email'] . '.'
+			. "\nAll enquiries: " . admin_url( 'admin.php?page=oac-enquiries' ) . "\n";
+		return array(
+			'Website enquiry' . ( '' === $form ? '' : ' (' . $form . ')' ) . ': ' . $name,
+			$body,
+			array( 'Reply-To: ' . $data['email'] ),
+		);
+	}
+
+	/** Email one enquiry to the recipients, once. A failure is marked for the hourly sweep. */
+	public static function notify( int $post_id ): bool {
+		if ( '1' === get_post_meta( $post_id, '_oac_email_sent', true ) ) {
+			return true;
+		}
+		$message = self::message( $post_id );
+		if ( null === $message ) {
+			return false;
+		}
+		update_post_meta( $post_id, '_oac_email_tries', (int) get_post_meta( $post_id, '_oac_email_tries', true ) + 1 );
+		[ $subject, $body, $headers ] = $message;
+		$sent = (bool) wp_mail( self::recipients(), $subject, $body, $headers );
+		update_post_meta( $post_id, '_oac_email_sent', $sent ? '1' : '0' );
+		return $sent;
 	}
 
 	// ---------------------------------------------------------------- WP Admin (REST for the React page)
@@ -616,6 +717,7 @@ final class Enquiries {
 			'enquiries'       => array( 'GET', 'list' ),
 			'enquiries/retry' => array( 'POST', 'retry' ),
 			'enquiries/setup' => array( 'POST', 'setup' ),
+			'enquiries/email' => array( 'POST', 'email' ),
 		);
 		foreach ( $routes as $path => [ $method, $callback ] ) {
 			register_rest_route( Rest::NS, '/' . $path, array(
@@ -651,6 +753,7 @@ final class Enquiries {
 				'location' => '' !== $location,
 				'object'   => self::OBJECT_KEY,
 			),
+			'email'    => implode( ', ', self::recipients() ),
 			'rows'     => $rows,
 			'limited'  => count( $rows ) >= self::LIST_LIMIT,
 		);
@@ -681,6 +784,8 @@ final class Enquiries {
 			),
 			'record'   => (string) get_post_meta( $id, '_oac_ghl_record', true ) ?: null,
 			'contact'  => (string) get_post_meta( $id, '_oac_ghl_contact', true ) ?: null,
+			// '1' sent, '0' failed (tried again hourly), '' from before emails were sent.
+			'emailed'  => (string) get_post_meta( $id, '_oac_email_sent', true ),
 		);
 	}
 
@@ -706,6 +811,16 @@ final class Enquiries {
 		}
 		$detail = GHL_API::$enquiry_error;
 		return self::rest_error( 'not_sent', 'Not sent: ' . self::error_text( $result ) . ( '' === $detail ? '' : ' HighLevel says: ' . $detail ) . ' It will be tried again automatically.', 502 );
+	}
+
+	/** Save where enquiries are emailed (body to: "a@x.com, b@y.com"). */
+	public static function rest_email( $request ) {
+		$body = $request->get_json_params();
+		$to = is_array( $body ) && is_string( $body['to'] ?? null ) ? $body['to'] : '';
+		if ( ! self::save_recipients( $to ) ) {
+			return self::rest_error( 'invalid', 'Enter one to ' . self::EMAIL_MAX . ' valid email addresses, separated by commas.', 400 );
+		}
+		return array( 'result' => 'saved' );
 	}
 
 	public static function rest_setup() {
