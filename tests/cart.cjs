@@ -43,13 +43,23 @@ const assert = require('node:assert/strict');
 		await page.click('[data-course-cart="42"]');
 		await page.waitForSelector('#oac-cart-preview:not([hidden])');
 		await Promise.all([page.waitForNavigation(), page.click('#oac-cart-preview a')]);
-		const cartPage = require('node:child_process').execFileSync('php',['tests/home-fixture.php','cart'],{encoding:'utf8'});
-		await page.setContent('<!doctype html><meta charset="utf-8">'+cartPage);
+		const fixture = (...args) => require('node:child_process').execFileSync('php',['tests/home-fixture.php',...args],{encoding:'utf8'});
+		// Signed-in cart layout.
+		await page.setContent('<!doctype html><meta charset="utf-8">'+fixture('cart','member'));
 		await page.addStyleTag({path:'../oac-theme/assets/css/theme.css'});
 		await mockGuest();
+		await page.evaluate(() => {
+			const guest = window.fetch;
+			window.fetch = async (...args) => {
+				const response = await guest(...args);
+				const data = await response.json();
+				if (data.items) data.student = {verified:true, profile:true, email:'student@example.test', courses:{master:'eligible'}};
+				return {ok:true, json:async()=>data};
+			};
+		});
 		await page.addStyleTag({ path: 'assets/cart.css' });
 		await page.addScriptTag({ path: 'assets/cart.js' });
-		await page.waitForSelector('.oc-summary [name=email]',{visible:true});
+		await page.waitForSelector('.oc-summary');
 		assert((await page.evaluate(() => document.body.innerText)).includes('15,499.00'));
 		assert.deepEqual(await page.$$eval('.oc-extras .oc-cover', covers => covers.map(c => c.dataset.level)), ['1','2','4']);
 		assert.equal(await page.$$eval('.oc-extras .oc-add', buttons => buttons.filter(b => b.offsetHeight >= 44).length), 3);
@@ -63,8 +73,29 @@ const assert = require('node:assert/strict');
 			if ([1280,390].includes(width)) await page.screenshot({path:'node_modules/.cache/cart-'+width+'.png',fullPage:true});
 			assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 		}
+		// Guests: no cart, a blurred placeholder under the sign-in card. ?oac_post still adds courses.
+		const cartPage = fixture('cart');
+		assert(!cartPage.includes('class="oac-cart"') && cartPage.includes('data-oac-cart-gate'), 'guest cart is not rendered');
+		await page.setContent('<!doctype html><meta charset="utf-8">'+cartPage);
+		await page.addStyleTag({path:'../oac-theme/assets/css/theme.css'});
+		await page.evaluate(() => {
+			sessionStorage.removeItem('selected');
+			history.replaceState(null, '', '/cart/?oac_post=42');
+		});
+		await mockGuest();
+		await page.waitForFunction(() => document.querySelector('[data-oac-cart-waiting]')?.textContent === '1 course is waiting.');
+		assert(!page.url().includes('oac_post'), 'oac_post removed after adding');
+		assert(await page.$eval('.oac-cart-skeleton', el => el.getAttribute('aria-hidden') === 'true' && el.inert && getComputedStyle(el).filter.includes('blur')));
+		for (const width of [1280,390,320]) {
+			await page.setViewport({width,height:844});
+			assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth), 'gate fits at '+width);
+			if ([1280,390].includes(width)) await page.screenshot({path:'node_modules/.cache/cart-gate-'+width+'.png',fullPage:true});
+		}
 		await page.setViewport({width:390,height:844});
-		await page.type('[name=email]', 'student@example.test');
+		await page.click('[data-oac-tab=register]');
+		assert(await page.$eval('[data-oac-auth-register]', f => !f.hidden) && await page.$eval('[data-oac-auth-send]', f => f.hidden));
+		await page.click('[data-oac-tab=signin]');
+		await page.type('[data-oac-auth-send] [name=email]', 'student@example.test');
 		await page.click('[data-oac-auth-send] button');
 		await page.waitForSelector('[name=code]', {visible:true});
 		assert(await page.$eval('[data-oac-resend]', b => b.disabled));
@@ -131,7 +162,7 @@ const assert = require('node:assert/strict');
 		assert(!page.url().includes('oac_post'));
 		console.log('PASS: Complete Path adds every course in one request');
 		// A signed-in student without contact details sees the details form instead of the payment button.
-		await page.setContent('<!doctype html><meta charset="utf-8">'+cartPage);
+		await page.setContent('<!doctype html><meta charset="utf-8">'+fixture('cart','member'));
 		await page.evaluate(() => {
 			// Signed-in markup has only the details step, shown.
 			document.querySelectorAll('[data-oac-auth-send],[data-oac-auth-verify]').forEach(form => form.remove());

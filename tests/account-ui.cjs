@@ -8,7 +8,7 @@ const {execFileSync} = require('node:child_process');
   page.setDefaultTimeout(4000);
   await page.setRequestInterception(true);
   page.on('request',r=>r.abort());
-  for(const view of ['login','account','courses','orders','profile','cart']){
+  for(const view of ['login','register','account','courses','orders','profile','cart']){
    const html=execFileSync('php',['tests/home-fixture.php',view],{encoding:'utf8'});
    assert(!/Warning:|Fatal error:/.test(html),html.slice(0,100));
    await page.setContent('<!doctype html><meta charset="utf-8">'+html);
@@ -61,7 +61,7 @@ const {execFileSync} = require('node:child_process');
     assert.equal(await page.$eval('#oac-auth-title',el=>el.textContent),'Your details');
     await page.type('[data-oac-auth-profile] [name=name]','Ravi Kumar');
     await page.select('[data-oac-auth-profile] [name=region]','Delhi');
-    await page.type('[data-oac-auth-profile] [name=phone]','12345');
+    await page.type('[data-oac-auth-profile] [name=phone]','1234 5678');
     await page.click('[data-oac-auth-profile] [name=terms]');
     await page.click('[data-oac-auth-profile] button[type=submit]');
     await page.waitForSelector('.oac-auth-modal__status.is-error');
@@ -70,12 +70,69 @@ const {execFileSync} = require('node:child_process');
     assert.equal(last.nonce,'student','details step uses the signed-in nonce');
     assert(!await page.$eval('[data-oac-auth-profile] button[type=submit]',el=>el.disabled),'form usable after an error');
    }
+   if(view==='register'){
+    // Register tab: details first, then the code; details are saved with the new session's nonce.
+    assert.equal(await page.$eval('[data-oac-tab=register]',el=>el.getAttribute('aria-selected')),'true','/register/ opens the New student tab');
+    assert(await page.$eval('[data-oac-auth-send]',el=>el.hidden),'sign-in form hidden on /register/');
+    await page.evaluate(()=>{
+     window.oacAuth={authenticated:false,nonce:'guest',loginUrl:'/login/',accountUrl:'about:blank#done'};
+     window.sent=[];window.rejectDetails=true;
+     window.fetch=async(_,args)=>{
+      if(args.body.get('action')!=='oac_account') return {ok:false,json:async()=>({})};
+      const op=args.body.get('op');
+      window.sent.push({op,nonce:args.headers['X-OAC-Auth-Nonce'],fields:Object.fromEntries(args.body)});
+      if(op==='details'&&window.rejectDetails){window.rejectDetails=false;return {ok:false,json:async()=>({error:'Enter a valid 10-digit Indian mobile number.'})};}
+      const replies={send:{message:'sent'},verify:{authenticated:true,profile_complete:false,nonce:'student'},details:{name:'Ravi Kumar',profile_complete:true}};
+      return {ok:true,json:async()=>replies[op]};
+     };
+    });
+    await page.addScriptTag({path:'../oac-theme/assets/js/customer-auth.js'});
+    // Tabs switch both ways.
+    await page.click('[data-oac-tab=signin]');
+    assert(await page.$eval('[data-oac-auth-register]',el=>el.hidden) && !await page.$eval('[data-oac-auth-send]',el=>el.hidden));
+    assert.equal(await page.$eval('#oac-auth-title',el=>el.textContent),'Sign in');
+    await page.click('[data-oac-tab=register]');
+    assert.equal(await page.$eval('#oac-auth-title',el=>el.textContent),'Create your account');
+    const form='[data-oac-auth-register] ';
+    await page.click(form+'button[type=submit]');
+    assert.equal(await page.evaluate(()=>window.sent.length),0,'incomplete registration not sent');
+    await page.type(form+'[name=name]','Ravi Kumar');
+    await page.type(form+'[name=email]','ravi@example.test');
+    await page.select(form+'[name=region]','Delhi');
+    await page.type(form+'[name=phone]','98765 43210');
+    await page.click(form+'[name=terms]');
+    await page.click(form+'button[type=submit]');
+    await page.waitForFunction(()=>!document.querySelector('[data-oac-auth-verify]').hidden && !document.querySelector('[data-oac-auth-verify] [name=code]').disabled);
+    assert(await page.$eval('[data-oac-auth-tabs]',el=>el.hidden),'tabs hidden on the code step');
+    assert.equal(await page.evaluate(()=>window.sent[0].fields.email),'ravi@example.test');
+    await page.type('[data-oac-auth-verify] [name=code]','123456');
+    await page.click('[data-oac-auth-verify] button[type=submit]');
+    // The server rejects the number: the details step opens with everything already filled in.
+    await page.waitForSelector('[data-oac-auth-profile]:not([hidden])');
+    const first=await page.evaluate(()=>window.sent.find(s=>s.op==='details'));
+    assert.equal(first.nonce,'student','registration details use the signed-in nonce');
+    assert.deepEqual([first.fields.name,first.fields.country,first.fields.region,first.fields.phone,first.fields.terms,first.fields.email],['Ravi Kumar','IN','Delhi','98765 43210','1',undefined]);
+    assert.equal(await page.$eval('[data-oac-auth-profile] [name=name]',el=>el.value),'Ravi Kumar','details prefilled after an error');
+    assert.equal(await page.$eval('[data-oac-auth-profile] [name=region]',el=>el.value),'Delhi');
+    assert(await page.$eval('[data-oac-auth-profile] [name=terms]',el=>el.checked),'terms tick kept');
+    await page.click('[data-oac-auth-profile] button[type=submit]');
+    await page.waitForFunction(()=>window.sent.filter(s=>s.op==='details').length===2);
+    // Change email returns to the tab that asked for the code.
+    await page.setContent('<!doctype html><meta charset="utf-8">'+html);
+    await page.evaluate(()=>{window.oacAuth={authenticated:false,nonce:'guest',loginUrl:'/login/',accountUrl:'/my-account/'};window.fetch=async(_,a)=>({ok:true,json:async()=>(a.body.get('op')==='send'?{message:'sent'}:{})});});
+    await page.addScriptTag({path:'../oac-theme/assets/js/customer-auth.js'});
+    await page.type(form+'[name=name]','Ravi');await page.type(form+'[name=email]','r@example.test');await page.select(form+'[name=region]','Goa');await page.type(form+'[name=phone]','9876543210');await page.click(form+'[name=terms]');
+    await page.click(form+'button[type=submit]');
+    await page.waitForFunction(()=>!document.querySelector('[data-oac-auth-verify] [name=code]').disabled);
+    await page.click('[data-oac-change]');
+    assert(!await page.$eval('[data-oac-auth-register]',el=>el.hidden) && await page.$eval(form+'[name=name]',el=>el.value)==='Ravi','change email returns to the filled registration form');
+   }
    for(const width of [360,1280]){
     await page.setViewport({width,height:850});
     assert(await page.evaluate(()=>[...document.querySelectorAll('main *')].every(e=>e.getBoundingClientRect().right <= innerWidth+1)),view+' overflow');
     if(['account','login'].includes(view))await page.screenshot({path:'node_modules/.cache/'+view+'-'+width+'.png',fullPage:true});
    }
   }
-  console.log('PASS: six account routes, desktop and mobile, profile update');
+  console.log('PASS: seven account routes, desktop and mobile, profile update, sign-in and register tabs');
  } finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

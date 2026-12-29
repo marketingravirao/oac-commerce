@@ -61,7 +61,7 @@ namespace {
 	if ( isset( $argv[1] ) ) {
 		function get_query_var( $key, $default ) { return $GLOBALS['argv'][1]; }
 		function nocache_headers() {}
-		function is_user_logged_in() { return ! in_array( $GLOBALS['argv'][1], array( 'login', 'cart' ), true ); }
+		function is_user_logged_in() { return 'member' === ( $GLOBALS['argv'][2] ?? '' ) || ! in_array( $GLOBALS['argv'][1], array( 'login', 'register', 'cart' ), true ); }
 		function wp_get_current_user() { return (object) array( 'ID' => 17, 'roles' => array( 'oac_customer' ), 'first_name' => 'Ananya', 'user_email' => 'student@example.test' ); }
 		function do_shortcode( $code ) { return '<section class="oac-cart" data-url="/ajax"></section>'; }
 		$temp['oac_account_state_17'] = array( 'predictive' => 'owned', 'professional' => 'eligible' );
