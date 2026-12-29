@@ -1,0 +1,100 @@
+<?php
+// Student activity log: what is recorded, and what administrators see.
+namespace OAC\Commerce;
+
+if ( 'cli' !== PHP_SAPI ) {
+	exit( 1 );
+}
+define( 'ABSPATH', __DIR__ );
+
+class Config {
+	public static function ids() { return array( 'location_id' => 'loc123' ); }
+}
+class Account {
+	public static function customer( $user ) { return true; }
+}
+class Wpdb {
+	public $prefix = 'wp_';
+	public $rows = array();
+	public $queries = array();
+	public function insert( $table, $row, $formats ) { $this->rows[] = $row + array( 'table' => $table ); return 1; }
+	public function esc_like( $text ) { return addcslashes( $text, '_%\\' ); }
+	public function prepare( $sql, $args ) { $this->queries[] = array( $sql, $args ); return $sql; }
+	public function get_var( $sql ) { return '3'; }
+	public function get_results( $sql ) {
+		return array( (object) array( 'created_at' => '2026-12-29 10:23:50', 'user_id' => 6096, 'email' => 'academic@oac.test', 'event' => 'details_saved',
+			'data' => json_encode( array( 'name' => '<script>x</script>', 'terms' => true, 'changed' => array( 'name', 'phone' ) ) ), 'ip' => '203.0.113.9' ) );
+	}
+}
+$wpdb = new Wpdb();
+$meta = array();
+$options = array( 'oac_student_log_schema' => '1' );
+$can = true;
+function get_option( $key ) { return $GLOBALS['options'][ $key ] ?? false; }
+function wp_json_encode( $data ) { return json_encode( $data ); }
+function get_user_meta( $id, $key, $single ) { return $GLOBALS['meta'][ $id ][ $key ] ?? ''; }
+function update_user_meta( $id, $key, $value ) { $GLOBALS['meta'][ $id ][ $key ] = $value; }
+function current_user_can( $cap ) { return $GLOBALS['can']; }
+function esc_html( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES ); }
+function esc_attr( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES ); }
+function esc_url( $url ) { return htmlspecialchars( (string) $url, ENT_QUOTES ); }
+function wp_date( $format, $time ) { return gmdate( $format, $time ); }
+function add_query_arg( $args, $url ) { return $url . '&' . http_build_query( $args ); }
+function admin_url( $path ) { return 'https://oac.test/wp-admin/' . $path; }
+function get_edit_user_link( $id ) { return admin_url( 'user-edit.php?user_id=' . $id ); }
+
+require __DIR__ . '/../includes/class-activity.php';
+
+$checks = 0;
+function check( bool $condition, string $label ): void {
+	if ( ! $condition ) {
+		fwrite( STDERR, "FAIL: $label\n" );
+		exit( 1 );
+	}
+	++$GLOBALS['checks'];
+}
+
+// Recording.
+$_SERVER['REMOTE_ADDR'] = '203.0.113.9';
+Activity::log( 'signed_in', 42, ' Ravi@Example.TEST ', array( 'tab' => 'I’m a student' ) );
+$row = $wpdb->rows[0];
+check( 'wp_oac_student_log' === $row['table'] && 'signed_in' === $row['event'] && 42 === $row['user_id'], 'event stored in the student log table' );
+check( 'ravi@example.test' === $row['email'] && '203.0.113.9' === $row['ip'] && '{"tab":"I\u2019m a student"}' === $row['data'], 'email lower-cased, IP and data kept' );
+check( (int) $meta[42]['oac_last_signin'] > 0, 'last sign-in time kept on the account for the Users list' );
+Activity::log( 'made_up', 42, 'x@example.test' );
+check( 1 === count( $wpdb->rows ), 'unknown events ignored' );
+$_SERVER['REMOTE_ADDR'] = 'not-an-ip';
+Activity::log( 'not_found', 0, 'nobody@example.test' );
+check( '' === end( $wpdb->rows )['ip'] && null === end( $wpdb->rows )['data'] && ! isset( $meta[0] ), 'bad IP dropped; refused sign-in has no account' );
+
+// Users list columns.
+check( array( 'oac_ghl_contact', 'oac_last_signin' ) === array_slice( array_keys( Activity::columns( array( 'email' => 'Email' ) ) ), 1 ), 'two columns added' );
+$can = false;
+check( array( 'email' => 'Email' ) === Activity::columns( array( 'email' => 'Email' ) ), 'columns only for administrators' );
+$can = true;
+$meta[7]['oac_ghl_contact_id'] = 'Wyx9aofe4L9xguilgG8s';
+$cell = Activity::column( '', 'oac_ghl_contact', '7' );
+check( str_contains( $cell, 'https://app.gohighlevel.com/v2/location/loc123/contacts/detail/Wyx9aofe4L9xguilgG8s' ) && str_contains( $cell, '<code>Wyx9aofe4L9xguilgG8s</code>' ), 'contact id links to HighLevel' );
+$meta[8]['oac_ghl_lead_status'] = 'pending';
+check( str_contains( Activity::column( '', 'oac_ghl_contact', 8 ), 'Waiting' ) && '—' === Activity::column( '', 'oac_ghl_contact', 9 ), 'waiting and missing contacts shown' );
+$meta[7]['oac_ghl_contact_id'] = '"><script>';
+check( '<code>&quot;&gt;&lt;script&gt;</code>' === Activity::column( '', 'oac_ghl_contact', 7 ), 'odd contact id escaped, not linked' );
+$cell = Activity::column( '', 'oac_last_signin', 42 );
+check( str_contains( $cell, 'page=oac-student-activity' ) && str_contains( $cell, 'user_id=42' ), 'last sign-in links to the student activity' );
+check( 'other' === Activity::column( 'other', 'role', 42 ), 'other columns untouched' );
+
+// Listing and filters.
+check( 3 === Activity::count( array() ) && array() === $wpdb->queries, 'count without filters' );
+Activity::rows( array( 'user_id' => '6096', 'event' => 'signed_in', 'search' => 'ravi_%' ), 2 );
+list( $sql, $args ) = end( $wpdb->queries );
+check( str_contains( $sql, 'user_id = %d AND event = %s AND email LIKE %s' ) && array( 6096, 'signed_in', '%ravi\_\%%', 50, 50 ) === $args, 'filters are prepared, LIKE escaped, page 2' );
+Activity::rows( array( 'event' => "x' OR 1=1" ) );
+check( 2 === count( end( $wpdb->queries )[1] ), 'unknown event filter ignored' );
+ob_start();
+$method = new \ReflectionMethod( Activity::class, 'table_markup' );
+$method->invoke( null, $wpdb->get_results( '' ), true );
+$html = ob_get_clean();
+check( str_contains( $html, '&lt;script&gt;x&lt;/script&gt;' ) && ! str_contains( $html, '<script>' ), 'details escaped' );
+check( str_contains( $html, '<strong>Terms accepted:</strong> yes' ) && str_contains( $html, '<strong>Changed:</strong> name, phone' ) && str_contains( $html, 'Details saved' ), 'details readable' );
+
+echo "PASS: $checks student activity checks.\n";

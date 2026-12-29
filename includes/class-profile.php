@@ -96,12 +96,14 @@ final class Profile {
 	 * Fills empty details from the student's HighLevel contact. Never overwrites, never accepts
 	 * the terms or marketing for them, and does not send anything back to HighLevel.
 	 */
-	public static function prefill( int $user_id, object $contact ): void {
+	public static function prefill( int $user_id, object $contact ): array {
+		$filled = array();
 		$current = self::get( $user_id );
 		$text = static fn( $value ) => is_string( $value ) ? trim( sanitize_text_field( $value ) ) : '';
 		$name = trim( $text( $contact->firstName ?? '' ) . ' ' . $text( $contact->lastName ?? '' ) );
 		if ( '' === $current['name'] && '' !== $name && preg_match_all( '/./us', $name ) <= 120 ) {
 			wp_update_user( array( 'ID' => $user_id, 'first_name' => $name, 'display_name' => $name ) );
+			$filled[] = 'name';
 		}
 		$country = $current['country'];
 		if ( '' === $country ) {
@@ -109,12 +111,14 @@ final class Profile {
 			if ( isset( self::countries()[ $code ] ) ) {
 				$country = $code;
 				update_user_meta( $user_id, self::COUNTRY, $country );
+				$filled[] = 'country';
 			}
 		}
 		if ( '' === $current['phone'] && '' !== $country ) {
 			$phone = self::phone( $text( $contact->phone ?? '' ), $country );
 			if ( null !== $phone ) {
 				update_user_meta( $user_id, self::PHONE, $phone );
+				$filled[] = 'phone';
 			}
 		}
 		if ( 'IN' === $country && '' === $current['region'] ) {
@@ -122,9 +126,11 @@ final class Profile {
 			foreach ( self::regions() as $region ) {
 				if ( 0 === strcasecmp( $region, $state ) ) {
 					update_user_meta( $user_id, self::REGION, $region );
+					$filled[] = 'region';
 				}
 			}
 		}
+		return $filled;
 	}
 
 	/** Normalises a mobile number to +<country code><number>, or returns null when it is not valid. */

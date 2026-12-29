@@ -59,6 +59,8 @@ final class Account {
 			if ( ! is_user_logged_in() || ! self::nonce() ) {
 				wp_send_json( array( 'status' => 403, 'error' => 'Authentication expired.' ), 403 );
 			}
+			$leaving = wp_get_current_user();
+			self::record( 'signed_out', (int) $leaving->ID, (string) $leaving->user_email );
 			wp_logout();
 			wp_send_json( array( 'authenticated' => false ) );
 		}
@@ -79,6 +81,7 @@ final class Account {
 			if ( is_wp_error( $result ) ) {
 				wp_send_json( array( 'error' => 'Your name could not be saved.' ), 503 );
 			}
+			self::record( 'details_saved', (int) $user->ID, (string) $user->user_email, array( 'name' => $name, 'changed' => array( 'name' ) ) );
 			wp_send_json( array( 'name' => $name ) );
 		}
 		if ( 'details' === $op ) {
@@ -86,10 +89,14 @@ final class Account {
 			if ( ! is_user_logged_in() || ! self::customer( $user ) ) {
 				wp_send_json( array( 'status' => 403, 'error' => 'Sign in with a student account to save your details.' ), 403 );
 			}
+			$before = Profile::get( (int) $user->ID );
 			$saved = Profile::save( (int) $user->ID, $input );
 			if ( is_string( $saved ) ) {
 				wp_send_json( array( 'status' => 400, 'error' => $saved ), 400 );
 			}
+			self::record( 'details_saved', (int) $user->ID, (string) $user->user_email, $saved + array(
+				'changed' => array_keys( array_diff_assoc( array_map( 'strval', $saved ), array_map( 'strval', $before ) ) ),
+			) );
 			wp_send_json( array( 'name' => $saved['name'], 'profile_complete' => Profile::complete( (int) $user->ID ) ) );
 		}
 		if ( is_user_logged_in() ) {
@@ -102,6 +109,7 @@ final class Account {
 		if ( 'send' === $op ) {
 			// The "I'm a student" tab: no code for an email we have never seen. The Register tab skips this.
 			if ( 'signin' === ( $input['intent'] ?? '' ) && ! self::known( $email ) ) {
+				self::record( 'not_found', 0, $email );
 				wp_send_json( array( 'status' => 200, 'message' => 'not_found' ) );
 			}
 			$message = Verification::send_challenge( $email );
@@ -158,11 +166,22 @@ final class Account {
 			}
 		}
 
+		$tab = in_array( $input['intent'] ?? '', array( 'signin', 'register' ), true ) ? $input['intent'] : '';
+		self::record( $new_customer ? 'registered' : 'signed_in', $user_id, $email, array_filter( array(
+			'tab' => array( 'signin' => 'I’m a student', 'register' => 'New student', '' => '' )[ $tab ],
+			'highlevel' => $new_customer ? 'existing' === $resolved['status'] : null,
+		), static fn( $value ) => null !== $value && '' !== $value ) );
 		if ( 'existing' === $resolved['status'] ) {
+			if ( $resolved['id'] !== (string) get_user_meta( $user_id, 'oac_ghl_contact_id', true ) ) {
+				self::record( 'contact_linked', $user_id, $email, array( 'contact' => $resolved['id'] ) );
+			}
 			update_user_meta( $user_id, 'oac_ghl_contact_id', $resolved['id'] );
 			if ( class_exists( Leads::class ) && ! Profile::complete( $user_id ) ) {
 				// A student the team already knows: start from the details HighLevel has.
-				Leads::prefill( $user_id, $resolved['id'] );
+				$filled = Leads::prefill( $user_id, $resolved['id'] );
+				if ( $filled ) {
+					self::record( 'details_from_ghl', $user_id, $email, Profile::get( $user_id ) + array( 'filled' => $filled ) );
+				}
 			}
 		} elseif ( 'new' === $resolved['status'] && ! $new_customer && class_exists( Leads::class )
 			&& ! Leads::waiting( $user_id ) && Profile::complete( $user_id ) ) {
@@ -212,6 +231,7 @@ final class Account {
 		if ( 'existing' === $resolved['status'] ) {
 			if ( $user ) {
 				update_user_meta( (int) $user->ID, 'oac_ghl_contact_id', $resolved['id'] );
+				self::record( 'contact_linked', (int) $user->ID, $email, array( 'contact' => $resolved['id'] ) );
 			}
 			return true;
 		}
@@ -240,13 +260,16 @@ final class Account {
 		if ( strtolower( trim( (string) $user->user_email ) ) === $now ) {
 			return 'same';
 		}
+		$old = strtolower( trim( (string) $user->user_email ) );
 		if ( 'gone' === $now ) {
 			delete_user_meta( $user_id, 'oac_ghl_contact_id' );
+			self::record( 'contact_deleted', $user_id, $old, array( 'contact' => $id ) );
 			return 'gone';
 		}
 		if ( '' === $now || get_user_by( 'email', $now ) || ! self::change_email( $user_id, $now ) ) {
 			return 'blocked';
 		}
+		self::record( 'email_changed', $user_id, $now, array( 'from' => $old, 'to' => $now, 'reason' => 'Changed in HighLevel' ) );
 		return 'moved';
 	}
 
@@ -260,7 +283,16 @@ final class Account {
 		if ( 1 !== count( $users ) || ! self::customer( $users[0] ) || ! self::change_email( (int) $users[0]->ID, $email ) ) {
 			return false;
 		}
+		self::record( 'email_changed', (int) $users[0]->ID, $email, array(
+			'from' => strtolower( (string) $users[0]->user_email ), 'to' => $email, 'reason' => 'Signed in with the new email from HighLevel',
+		) );
 		return get_userdata( (int) $users[0]->ID );
+	}
+
+	private static function record( string $event, int $user_id, string $email, array $data = array() ): void {
+		if ( class_exists( Activity::class ) ) {
+			Activity::log( $event, $user_id, $email, $data );
+		}
 	}
 
 	private static function change_email( int $user_id, string $email ): bool {

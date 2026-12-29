@@ -74,11 +74,9 @@ final class Leads {
 	}
 
 	/** Copy the contact's name, phone, country and state into a student's empty details. */
-	public static function prefill( int $user_id, string $id ): void {
+	public static function prefill( int $user_id, string $id ): array {
 		$contact = self::contact( $id );
-		if ( is_object( $contact ) ) {
-			Profile::prefill( $user_id, $contact );
-		}
+		return is_object( $contact ) ? Profile::prefill( $user_id, $contact ) : array();
 	}
 
 	/** A HighLevel contact by id, 'gone' when deleted, null when HighLevel cannot answer. */
@@ -125,16 +123,24 @@ final class Leads {
 				update_user_meta( $user_id, self::ATTEMPTS, 0 );
 				delete_user_meta( $user_id, self::ERROR );
 				delete_user_meta( $user_id, self::ERROR_DETAIL );
+				self::record( 'ghl_synced', $user, array( 'contact' => (string) get_user_meta( $user_id, 'oac_ghl_contact_id', true ) ) );
 				return 'sent';
 			}
 			update_user_meta( $user_id, self::STATUS, 'failed' );
 			update_user_meta( $user_id, self::ERROR, $result );
 			update_user_meta( $user_id, self::ERROR_DETAIL, GHL_API::$lead_error );
+			self::record( 'ghl_sync_failed', $user, array_filter( array( 'error' => $result, 'detail' => GHL_API::$lead_error, 'attempt' => $attempts ) ) );
 			// 5, 10, 20, 40 minutes … then every 6 hours, until it is in HighLevel.
 			self::queue( $user_id, (int) min( self::MAX_DELAY, 300 * 2 ** min( 10, $attempts - 1 ) ) );
 			return $result;
 		} finally {
 			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
+		}
+	}
+
+	private static function record( string $event, $user, array $data ): void {
+		if ( class_exists( Activity::class ) ) {
+			Activity::log( $event, (int) $user->ID, (string) $user->user_email, $data );
 		}
 	}
 

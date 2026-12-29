@@ -107,6 +107,7 @@ function wp_clear_auth_cookie() {}
 function wp_set_current_user( $id ) {}
 function wp_set_auth_cookie( $id, $remember, $secure ) { $GLOBALS['signed'] = $id; }
 function is_ssl() { return true; }
+function wp_logout() { $GLOBALS['signed'] = 0; }
 function sanitize_email( $value ) { return $value; }
 function sanitize_text_field( $value ) { return trim( strip_tags( $value ) ); }
 function sanitize_user( $value ) { return preg_replace( '/[^a-z0-9]/', '', $value ); }
@@ -120,7 +121,18 @@ function wp_next_scheduled( $hook, $args = array() ) { return $GLOBALS['schedule
 function wp_schedule_single_event( $time, $hook, $args ) { $GLOBALS['scheduled'][ $hook . json_encode( $args ) ] = $time; }
 function wp_clear_scheduled_hook( $hook, $args ) { unset( $GLOBALS['scheduled'][ $hook . json_encode( $args ) ] ); }
 
+// The activity log writes through $wpdb; the table already exists.
+class Wpdb {
+	public $prefix = 'wp_';
+	public $options = 'wp_options';
+	public function insert( $table, $row ) { $GLOBALS['logged'][] = array( $row['event'], $row['user_id'], $row['email'], json_decode( (string) $row['data'], true ) ); return 1; }
+}
+$wpdb = new Wpdb();
+function get_option( $key ) { return 'oac_student_log_schema' === $key ? '1' : false; }
+function wp_json_encode( $data ) { return json_encode( $data ); }
+function events(): array { return array_column( $GLOBALS['logged'], 0 ); }
 require __DIR__ . '/../includes/class-profile.php';
+require __DIR__ . '/../includes/class-activity.php';
 require __DIR__ . '/../includes/class-leads.php';
 require __DIR__ . '/../includes/class-account.php';
 
@@ -145,6 +157,7 @@ function reset_world( array $users, array $contacts, array $meta = array() ): vo
 	$GLOBALS['signed'] = 0;
 	$GLOBALS['down'] = false;
 	$GLOBALS['details'] = array();
+	$GLOBALS['logged'] = array();
 }
 function signin( string $email ): ?string {
 	$_POST = array( 'op' => 'send', 'email' => $email, 'intent' => 'signin' );
@@ -158,7 +171,7 @@ function register( string $email ): ?string {
 }
 function verify( string $email ): Result {
 	$GLOBALS['signed'] = 0;
-	$_POST = array( 'op' => 'verify', 'email' => $email, 'code' => '123456' );
+	$_POST = array( 'op' => 'verify', 'email' => $email, 'code' => '123456', 'intent' => $GLOBALS['intent'] ?? 'signin' );
 	try { Account::endpoint(); } catch ( Result $e ) { return $e; }
 	throw new \RuntimeException( 'no response' );
 }
@@ -181,12 +194,16 @@ check( 'academic@oac.test' === $users[7] && ! empty( $notices_suppressed ), 'acc
 check( 'sent' === signin( 'academic@oac.test' ), 'new email: code sent' );
 $done = verify( 'academic@oac.test' );
 check( 7 === $signed && $done->data['authenticated'] && 1 === count( $users ), 'new email signs in to the same account' );
+check( array( 'email_changed', 'not_found', 'signed_in' ) === events(), 'log: email change, refused old email, sign-in' );
+check( array( 'from' => 'student@oac.test', 'to' => 'academic@oac.test', 'reason' => 'Changed in HighLevel' ) === $logged[0][3] && 7 === $logged[0][1], 'log: old and new email recorded' );
+check( array( 'tab' => 'I’m a student' ) === $logged[2][3] && 'academic@oac.test' === $logged[2][2], 'log: which tab signed in' );
 
 // 3. The new email signs in before anyone tries the old one.
 reset_world( array( 7 => 'student@oac.test' ), array( 'contact-ravi' => 'academic@oac.test' ), $linked );
 check( 'sent' === signin( 'academic@oac.test' ), 'new email known from HighLevel' );
 $done = verify( 'academic@oac.test' );
 check( 7 === $signed && 'academic@oac.test' === $users[7] && 1 === count( $users ), 'found by contact id: same account, email updated, no duplicate' );
+check( array( 'email_changed', 'signed_in' ) === events() && 'Signed in with the new email from HighLevel' === $logged[0][3]['reason'], 'log: account moved by the new email' );
 
 // 4. The old mailbox uses the Register tab: the old account still moves to the contact; the old email starts fresh.
 reset_world( array( 7 => 'student@oac.test' ), array( 'contact-ravi' => 'academic@oac.test' ), $linked );
@@ -203,6 +220,7 @@ check( 409 === verify( 'student@oac.test' )->status && ! $signed, 'and the old e
 // 6. Contact deleted in HighLevel.
 reset_world( array( 7 => 'student@oac.test' ), array(), $linked );
 check( 'not_found' === signin( 'student@oac.test' ) && ! isset( $meta[7]['oac_ghl_contact_id'] ), 'deleted contact: not found, link removed' );
+check( array( 'contact_deleted', 'not_found' ) === events(), 'log: contact deleted' );
 $complete = array( 'first_name' => 'Ravi', 'oac_phone' => '+919876543210', 'oac_country' => 'GB', 'oac_terms_version' => Profile::TERMS_VERSION );
 reset_world( array( 7 => 'student@oac.test' ), array(), array( 7 => $linked[7] + $complete ) );
 check( 7 === (int) verify( 'student@oac.test' )->data['authenticated'] * $signed && 'pending' === $meta[7]['oac_ghl_lead_status'], 'deleted contact signing in by Register: added back to HighLevel' );
@@ -210,6 +228,7 @@ check( 7 === (int) verify( 'student@oac.test' )->data['authenticated'] * $signed
 // 7. Accounts with no saved contact id.
 reset_world( array( 7 => 'student@oac.test' ), array( 'contact-ravi' => 'student@oac.test' ) );
 check( 'sent' === signin( 'student@oac.test' ) && 'contact-ravi' === $meta[7]['oac_ghl_contact_id'], 'older account found by email: linked for next time' );
+check( array( 'contact_linked' ) === events(), 'log: contact linked' );
 reset_world( array( 7 => 'student@oac.test' ), array(), array( 7 => array( 'oac_ghl_lead_status' => 'pending' ) ) );
 check( 'sent' === signin( 'student@oac.test' ), 'just registered, not yet in HighLevel: code sent' );
 reset_world( array( 7 => 'student@oac.test' ), array() );
@@ -233,6 +252,8 @@ $done = verify( 'academic@oac.test' );
 $id = $signed;
 check( 'Ravi Rao' === $meta[ $id ]['first_name'] && '+919876543210' === $meta[ $id ]['oac_phone'] && 'IN' === $meta[ $id ]['oac_country'] && 'Karnataka' === $meta[ $id ]['oac_region'], 'name, phone, country and state copied from HighLevel' );
 check( ! isset( $meta[ $id ]['oac_terms_version'], $meta[ $id ]['oac_marketing_consent'] ) && false === $done->data['profile_complete'], 'terms and marketing are never accepted for the student' );
+check( array( 'registered', 'contact_linked', 'details_from_ghl' ) === events() && true === $logged[0][3]['highlevel'], 'log: registration of a known HighLevel student' );
+check( array( 'name', 'country', 'phone', 'region' ) === $logged[2][3]['filled'] && 'Ravi Rao' === $logged[2][3]['name'], 'log: which details came from HighLevel' );
 reset_world( array( 7 => 'academic@oac.test' ), array( 'contact-ravi' => 'academic@oac.test' ), array( 7 => array( 'first_name' => 'R. Rao', 'oac_country' => 'GB' ) ) );
 $details = array( 'contact-ravi' => array( 'firstName' => 'Ravi', 'phone' => '98765 43210', 'country' => 'IN', 'state' => 'Atlantis' ) );
 verify( 'academic@oac.test' );
@@ -241,5 +262,15 @@ reset_world( array(), array( 'contact-ravi' => 'academic@oac.test' ) );
 $details = array( 'contact-ravi' => array( 'firstName' => '<b>Ravi</b>', 'country' => 'XX', 'phone' => '12' ) );
 verify( 'academic@oac.test' );
 check( 'Ravi' === $meta[ $signed ]['first_name'] && ! isset( $meta[ $signed ]['oac_country'], $meta[ $signed ]['oac_phone'] ), 'HighLevel text cleaned, unknown country skipped' );
+
+// Register tab, then sign out.
+reset_world( array(), array() );
+$intent = 'register';
+verify( 'new@oac.test' );
+$intent = 'signin';
+check( array( 'registered' ) === events() && array( 'tab' => 'New student', 'highlevel' => false ) === $logged[0][3], 'log: new student registered by the Register tab' );
+$_POST = array( 'op' => 'logout' );
+try { Account::endpoint(); } catch ( Result $e ) {}
+check( 'signed_out' === end( $logged )[0], 'log: signed out' );
 
 echo "PASS: $checks account-link checks.\n";
