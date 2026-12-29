@@ -4,7 +4,7 @@ const VERSION = 'test';
 if ( 'cli' !== PHP_SAPI || defined( 'ABSPATH' ) ) exit( 1 );
 define( 'ABSPATH', __DIR__ );
 define( 'OAC_GHL_TOKEN', 'mock-only' );
-foreach ( array( 'config', 'enrolment', 'ghl-api', 'catalogue', 'operations', 'mappings', 'cart', 'verification', 'account' ) as $file ) {
+foreach ( array( 'config', 'enrolment', 'ghl-api', 'catalogue', 'operations', 'mappings', 'cart', 'verification', 'profile', 'account' ) as $file ) {
 	require __DIR__ . '/../includes/class-' . $file . '.php';
 }
 function check( $pass, $label ) {
@@ -32,6 +32,7 @@ function is_user_logged_in() { return empty( $GLOBALS['guest'] ) && get_current_
 function is_super_admin( $id ) { return false; }
 function wp_get_current_user() { return (object) array( 'ID' => get_current_user_id(), 'roles' => array( 'oac_customer' ), 'user_email' => 'test@example.org' ); }
 function get_user_meta( $id, $key, $single ) { return ''; }
+function get_userdata( $id ) { return (object) array( 'ID' => $id, 'first_name' => '' ); }
 function sanitize_email( $email ) { return $email; }
 function get_current_user_id() { return 17; }
 function wp_salt( $x ) { return 'mock'; }

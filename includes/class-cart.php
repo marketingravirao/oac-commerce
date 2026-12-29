@@ -229,6 +229,7 @@ final class Cart {
 					'email' => $email,
 					'courses' => $result,
 					'message' => Account::customer( $user ) ? '' : 'staff',
+					'profile' => Account::customer( $user ) && Profile::complete( (int) $user->ID ),
 				);
 				if ( 'checkout' === $op ) {
 					$payable = array();
@@ -240,7 +241,10 @@ final class Cart {
 							$blocked = true;
 						}
 					}
-					if ( $changed || null === $total ) {
+					if ( ! $student['profile'] ) {
+						// Contact details and Terms acceptance come before any course is reserved.
+						$student['message'] = Account::customer( $user ) ? 'profile' : 'staff';
+					} elseif ( $changed || null === $total ) {
 						$student['message'] = 'stale';
 					} elseif ( $blocked ) {
 						$student['message'] = 'review';

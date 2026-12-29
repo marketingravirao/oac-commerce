@@ -33,26 +33,34 @@ function is_email( $value ) { return filter_var( $value, FILTER_VALIDATE_EMAIL )
 function is_user_logged_in() { return ! empty( $GLOBALS['signed'] ); }
 function get_user_by( $field, $email ) { return wp_get_current_user(); }
 function wp_get_current_user() { return get_userdata( $GLOBALS['uid'] ); }
-function get_user_meta( ...$args ) { return 'Student'; }
-function update_user_meta( ...$args ) {}
+function get_user_meta( $id, $key, $single ) { return $GLOBALS['meta'][ $id ][ $key ] ?? ''; }
+function update_user_meta( $id, $key, $value ) { $GLOBALS['meta'][ $id ][ $key ] = $value; }
+function add_action( $hook, $callback ) { $GLOBALS['actions'][ $hook ] = $callback; }
+function remove_action( $hook, $callback ) { unset( $GLOBALS['actions'][ $hook ] ); }
+function wp_create_nonce( $action ) { return 'nonce-' . ( $GLOBALS['signed'] ?? 0 ) . '-' . ( $_COOKIE[ LOGGED_IN_COOKIE ] ?? '' ); }
+define( 'LOGGED_IN_COOKIE', 'wordpress_logged_in_test' );
 function delete_user_meta( ...$args ) {}
 function wp_clear_auth_cookie() {}
 function wp_set_current_user( $id ) {}
 function is_ssl() { return true; }
-function wp_set_auth_cookie( $id, $remember, $secure ) { $GLOBALS['signed'] = $id; }
+function wp_set_auth_cookie( $id, $remember, $secure ) {
+	$GLOBALS['signed'] = $id;
+	if ( isset( $GLOBALS['actions']['set_logged_in_cookie'] ) ) ( $GLOBALS['actions']['set_logged_in_cookie'] )( 'session-' . $id );
+}
 function wp_logout() { $GLOBALS['signed'] = 0; }
 function sanitize_email( $value ) { return $value; }
 function sanitize_text_field( $value ) { return trim( strip_tags( $value ) ); }
 function set_transient( $key, $value, $ttl ) { $GLOBALS['states'] = $value; }
 function delete_transient( $key ) { unset( $GLOBALS['states'] ); }
 function get_transient( $key ) { return $GLOBALS['states'] ?? false; }
-function wp_update_user( $data ) { $GLOBALS['profile'] = $data; return $data['ID']; }
+function wp_update_user( $data ) { $GLOBALS['profile'] = $data; $GLOBALS['names'][ $data['ID'] ] = $data['first_name']; return $data['ID']; }
 function is_wp_error( $result ) { return false; }
 function submit( $op, $fields = array() ) {
 	$_POST = array( 'op' => $op, 'email' => 'student@example.test' ) + $fields;
 	try { Account::endpoint(); } catch ( Result $e ) { return $e->data; }
 }
 
+require __DIR__ . '/../includes/class-profile.php';
 require __DIR__ . '/../includes/class-account.php';
 
 function check( bool $condition, string $label ): void {
@@ -63,7 +71,7 @@ function check( bool $condition, string $label ): void {
 	++$GLOBALS['checks'];
 }
 
-function get_userdata( $id ) { return (object) array( 'ID' => $id, 'user_email' => 'student@example.test', 'roles' => array( 42 === $id ? 'oac_customer' : ( 43 === $id ? 'subscriber' : 'administrator' ) ) ); }
+function get_userdata( $id ) { return (object) array( 'ID' => $id, 'user_email' => 'student@example.test', 'first_name' => $GLOBALS['names'][ $id ] ?? '', 'display_name' => '', 'roles' => array( 42 === $id ? 'oac_customer' : ( 43 === $id ? 'subscriber' : 'administrator' ) ) ); }
 function is_super_admin( $id ) { return false; }
 $checks = 0;
 $uid = 42;
@@ -104,6 +112,32 @@ check( isset( submit( 'verify', $valid )['error'] ) && ! is_user_logged_in(), 's
 $uid = 42;
 check( submit( 'verify', $valid )['authenticated'] && is_user_logged_in(), 'student login' );
 check( 'eligible' === submit( 'state' )['courses']['demo'], 'student state' );
+$signed_in = submit( 'state' );
+check( false === $signed_in['profile_complete'], 'new student must add details' );
+check( 'nonce-42-session-42' === $signed_in['nonce'], 'details nonce belongs to the new session' );
+$details = array( 'name' => 'Ananya Rao', 'country' => 'IN', 'region' => 'Karnataka', 'phone' => '98765 43210', 'terms' => '1' );
+check( 400 === submit( 'details', array( 'terms' => '' ) + $details )['status'], 'terms required the first time' );
+check( 400 === submit( 'details', array( 'region' => 'Atlantis' ) + $details )['status'], 'Indian state validated' );
+check( 400 === submit( 'details', array( 'phone' => '12345' ) + $details )['status'], 'phone validated' );
+check( 400 === submit( 'details', array( 'country' => 'XX' ) + $details )['status'], 'country validated' );
+check( 400 === submit( 'details', array( 'name' => ' ' ) + $details )['status'], 'name required' );
+check( false === submit( 'state' )['profile_complete'], 'rejected details not saved' );
+$saved = submit( 'details', $details + array( 'role' => 'administrator', 'ID' => 11 ) );
+check( $saved['profile_complete'] && 'Ananya Rao' === $saved['name'] && 42 === $profile['ID'] && ! isset( $profile['role'] ), 'details saved to own account only' );
+check( '+919876543210' === $meta[42]['oac_phone'] && 'Karnataka' === $meta[42]['oac_region'], 'phone normalised, state stored' );
+check( Profile::TERMS_VERSION === $meta[42]['oac_terms_version'] && '' !== $meta[42]['oac_terms_accepted_at'], 'terms acceptance recorded' );
+check( '0' === $meta[42]['oac_marketing_consent'], 'marketing consent never assumed' );
+$moved = submit( 'details', array( 'country' => 'GB', 'phone' => '+44 7700 900123', 'marketing' => '1', 'terms' => '' ) + $details );
+check( $moved['profile_complete'] && '' === $meta[42]['oac_region'] && '1' === $meta[42]['oac_marketing_consent'], 'terms not asked again; state cleared outside India' );
+check( 400 === submit( 'details', array( 'country' => 'GB', 'phone' => '07700 900123' ) + $details )['status'], 'international number needs country code' );
+check( '+919876543210' === Profile::phone( '+91 98765-43210', 'US' ) && null === Profile::phone( '+91 12345 67890', 'IN' )
+	&& '+919876543210' === Profile::phone( '098765 43210', 'IN' ) && '+447700900123' === Profile::phone( '0044 7700 900123', 'GB' ), 'phone formats' );
+$uid = 11;
+check( 403 === submit( 'details', $details )['status'], 'staff cannot use student details' );
+$uid = 42;
+$GLOBALS['signed'] = 0;
+check( 403 === submit( 'details', $details )['status'], 'guest cannot save details' );
+$GLOBALS['signed'] = 42;
 submit( 'profile', array( 'name' => 'Student', 'role' => 'administrator', 'ID' => 11 ) );
 check( 42 === $profile['ID'] && ! isset( $profile['role'], $profile['user_email'] ), 'profile restricted to own name' );
 $_SERVER['HTTP_X_OAC_AUTH_NONCE'] = '';

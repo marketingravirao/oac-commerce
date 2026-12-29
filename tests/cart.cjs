@@ -130,6 +130,35 @@ const assert = require('node:assert/strict');
 		assert.equal(await page.evaluate(() => window.addRequests), 1);
 		assert(!page.url().includes('oac_post'));
 		console.log('PASS: Complete Path adds every course in one request');
+		// A signed-in student without contact details sees the details form instead of the payment button.
+		await page.setContent('<!doctype html><meta charset="utf-8">'+cartPage);
+		await page.evaluate(() => {
+			// Signed-in markup has only the details step, shown.
+			document.querySelectorAll('[data-oac-auth-send],[data-oac-auth-verify]').forEach(form => form.remove());
+			document.querySelector('[data-oac-auth-profile]').hidden = false;
+			window.profileDone = false;
+			window.oacAuth = {authenticated:true, ajaxUrl:'/ajax', nonce:'student'};
+			window.fetch = async (_, args) => ({ok:true, json:async()=>({
+				items:{master:1549900}, courses:{master:{name:'Master of Astrology', post:42, amount_minor:1549900}},
+				csrf:'fixture', revision:'test', total_minor:1549900, payable_total_minor:1549900,
+				student:{verified:true, email:'student@example.test', courses:{master:'eligible'}, message:'', profile:window.profileDone},
+			})});
+		});
+		await page.addStyleTag({ path:'../oac-theme/assets/css/account.css' });
+		await page.addStyleTag({ path: 'assets/cart.css' });
+		await page.addScriptTag({path:'../oac-theme/assets/js/customer-auth.js'});
+		await page.addScriptTag({ path: 'assets/cart.js' });
+		await page.waitForSelector('.oc-summary [data-oac-auth-profile]', {visible:true});
+		assert(!(await page.evaluate(() => document.body.innerText)).includes('Continue to payment'), 'no payment button before details');
+		assert.equal(await page.$eval('[data-oac-auth-profile] button[type=submit]', b => b.textContent.trim()), 'Save & continue to payment');
+		assert(!await page.$('[data-oac-auth-profile] [data-oac-skip]'), 'details cannot be skipped at checkout');
+		await page.screenshot({path:'node_modules/.cache/cart-details-390.png',fullPage:true});
+		assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth), 'details form fits on mobile');
+		await page.evaluate(() => { window.profileDone = true; });
+		await page.addScriptTag({ path: 'assets/cart.js' });
+		await page.waitForFunction(() => document.body.innerText.includes('Continue to payment'));
+		assert(!await page.$('.oc-summary [data-oac-auth-profile]'), 'details form leaves once complete');
+		console.log('PASS: checkout waits for student details');
 	} finally {
 		await browser.close();
 	}

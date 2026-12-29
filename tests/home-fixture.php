@@ -44,6 +44,12 @@ namespace {
 	function_exists( 'absint' ) || eval( 'function absint( $v ) { return abs( (int) $v ); }' );
 	function_exists( 'get_post_field' ) || eval( 'function get_post_field( $field, $id ) { return ""; }' );
 	require $theme . 'inc/complete-path.php';
+	// Student details fields (sign-in details step and profile page).
+	function get_privacy_policy_url() { return '/privacy-policy/'; }
+	function get_pages( $args ) { return array(); }
+	function selected( $a, $b ) { if ( (string) $a === (string) $b ) echo ' selected'; }
+	function checked( $value ) { if ( $value ) echo ' checked'; }
+	function get_current_user_id() { return is_user_logged_in() ? 17 : 0; }
 	$products[0]['availableInStore'] = true;
 	$products[0]['name'] = 'Master of Astrology';
 	$amount = 15499;
@@ -63,6 +69,7 @@ namespace {
 		return;
 	}
 	$guest = true;
+	eval( 'function is_user_logged_in() { return false; }' );
 	oac_account_auth_markup();
 	require $theme . 'archive-course.php';
 }

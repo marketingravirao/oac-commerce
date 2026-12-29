@@ -51,7 +51,7 @@ final class Account {
 		}
 		$input = wp_unslash( $_POST );
 		$op = is_string( $input['op'] ?? null ) ? $input['op'] : '';
-		if ( 'send' !== $op && 'verify' !== $op && 'logout' !== $op && 'state' !== $op && 'profile' !== $op ) {
+		if ( ! in_array( $op, array( 'send', 'verify', 'logout', 'state', 'profile', 'details' ), true ) ) {
 			wp_send_json( array( 'status' => 400, 'error' => 'Invalid authentication request.' ), 400 );
 		}
 		if ( 'logout' === $op ) {
@@ -79,6 +79,17 @@ final class Account {
 				wp_send_json( array( 'error' => 'Your name could not be saved.' ), 503 );
 			}
 			wp_send_json( array( 'name' => $name ) );
+		}
+		if ( 'details' === $op ) {
+			$user = wp_get_current_user();
+			if ( ! is_user_logged_in() || ! self::customer( $user ) ) {
+				wp_send_json( array( 'status' => 403, 'error' => 'Sign in with a student account to save your details.' ), 403 );
+			}
+			$saved = Profile::save( (int) $user->ID, $input );
+			if ( is_string( $saved ) ) {
+				wp_send_json( array( 'status' => 400, 'error' => $saved ), 400 );
+			}
+			wp_send_json( array( 'name' => $saved['name'], 'profile_complete' => Profile::complete( (int) $user->ID ) ) );
 		}
 		if ( is_user_logged_in() ) {
 			wp_send_json( array( 'error' => 'You are already signed in. Reload this page.' ), 409 );
@@ -145,7 +156,13 @@ final class Account {
 	private static function secure_login( int $user_id ): void {
 		wp_clear_auth_cookie();
 		wp_set_current_user( $user_id );
+		// Nonces made later in this request (the details step) must belong to the new session.
+		$session = static function ( $cookie ) {
+			$_COOKIE[ LOGGED_IN_COOKIE ] = $cookie;
+		};
+		add_action( 'set_logged_in_cookie', $session );
 		wp_set_auth_cookie( $user_id, true, is_ssl() );
+		remove_action( 'set_logged_in_cookie', $session );
 	}
 
 	public static function state(): array {
@@ -169,6 +186,8 @@ final class Account {
 			'first_name' => sanitize_text_field( $first ),
 			'email' => sanitize_email( $user->user_email ),
 			'courses' => is_array( $states ) ? $states : array(),
+			'profile_complete' => Profile::complete( (int) $user->ID ),
+			'nonce' => wp_create_nonce( 'oac_account' ),
 		);
 	}
 

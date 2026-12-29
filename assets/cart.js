@@ -165,6 +165,7 @@
 			stale: 'Course prices or availability changed. Review the cart and try again.',
 			review: 'One or more courses need a manual review.',
 			nothing_payable: 'All selected courses are already owned. There is nothing to pay.',
+			profile: 'Add your contact details to continue to payment.',
 		};
 		const notice = node('p', messages[student.message] || (student.message ? 'Checkout could not start. Please try again or contact support.' : ''));
 		notice.setAttribute('role', 'status');
@@ -180,6 +181,19 @@
 				login.className = 'oc-primary';
 				if (!document.querySelector('#oac-auth-modal')) login.onclick = () => location.assign('/login/');
 				panel.append(login);
+			}
+			return panel;
+		}
+		if (student.profile === false && student.message !== 'staff') {
+			// Contact details and Terms acceptance are required before checkout.
+			if (inlineAuth?.querySelector('[data-oac-auth-profile]')) {
+				inlineAuth.hidden = false;
+				panel.append(inlineAuth);
+			} else {
+				const details = node('a', 'Add your details to continue →');
+				details.href = '/my-profile/';
+				details.className = 'oc-primary';
+				panel.append(node('p', messages.profile), details);
 			}
 			return panel;
 		}

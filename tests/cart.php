@@ -9,7 +9,8 @@ function get_current_user_id() { return $GLOBALS['cart_user']; }
 function is_user_logged_in() { return get_current_user_id() > 0; }
 function is_super_admin( $id ) { return false; }
 function wp_get_current_user() { return (object) array( 'ID' => get_current_user_id(), 'roles' => array( 'oac_customer' ), 'user_email' => 'test@example.org' ); }
-function get_user_meta( $id, $key, $single ) { return ''; }
+function get_user_meta( $id, $key, $single ) { return $GLOBALS['user_meta'][ $id ][ $key ] ?? ''; }
+function get_userdata( $id ) { return (object) array( 'ID' => $id, 'first_name' => 'Ananya' ); }
 function sanitize_email( $email ) { return $email; }
 function wp_salt( $key ) { return 'local-secret'; }
 function setcookie( $key, $value, $args ) {
@@ -51,6 +52,15 @@ verify( 401 === cart_call( $guest_cart, 'checkout' )['status'], 'guest checkout 
 $cart_user = 17;
 $claimed = Cart::handle( $read );
 verify( $guest_cart['items'] === $claimed['items'], 'transfer on login' );
+$blocked = cart_call( $claimed, 'checkout' );
+verify( 409 === $blocked['status'] && 'profile' === $blocked['student']['message'] && false === $blocked['student']['profile']
+	&& empty( $blocked['student']['checkout'] ), 'checkout blocked until student details are complete' );
+$user_meta[17] = array( 'oac_phone' => '+919876543210', 'oac_country' => 'IN', 'oac_region' => 'Goa', 'oac_terms_version' => Profile::TERMS_VERSION );
+$allowed = Cart::handle( $read );
+verify( true === $allowed['student']['profile'], 'complete details reported to the cart' );
+$user_meta[17]['oac_terms_version'] = '2000-01-01';
+verify( false === Cart::handle( $read )['student']['profile'] && 'profile' === cart_call( $claimed, 'checkout' )['student']['message'], 'changed Terms must be accepted again' );
+unset( $user_meta[17] );
 $cart_user = 0;
 verify( ! Cart::handle( $read )['items'], 'claimed cart private after logout' );
 $cart_user = 17;
