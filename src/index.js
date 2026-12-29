@@ -45,6 +45,9 @@ const date = (ts) => {
 		? parsed.toLocaleString()
 		: '—';
 };
+// An enrolment job that is not finished or has an action waiting starts open on Diagnostics.
+const needsAttention = (job) =>
+	!/^complete/.test(job.status || '') || !!(job.retryable || job.retry_nowable || job.tags_repairable);
 const yes = (v) => (v ? __('Yes', 'oac-commerce') : __('No', 'oac-commerce'));
 
 export function request(path, method = 'GET', data) {
@@ -193,10 +196,23 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 					</Card>
 				)}
 				{hook.jobs?.length > 0 && (
-					<div className="enrolment-jobs">
-						<h3>Enrolment processing</h3>
+					// Collapsible: the section, and each order in it. Orders that need attention start open.
+					<details className="enrolment-jobs" open={hook.jobs.some(needsAttention)}>
+						<summary>
+							<h3>Enrolment processing</h3>
+							<span className="enrolment-count">
+								{hook.jobs.length} {hook.jobs.length === 1 ? 'order' : 'orders'}
+								{hook.jobs.filter(needsAttention).length > 0 && ' · ' + hook.jobs.filter(needsAttention).length + ' need attention'}
+							</span>
+						</summary>
 						{hook.jobs.map((job) => (
-							<Card key={job.id} title={'Order ' + job.order_id} icon={Activity}>
+							<details key={job.id} className="cardBox enrolment-job" open={needsAttention(job)}>
+								<summary>
+									<Activity aria-hidden="true" />
+									<strong>Order {job.order_id}</strong>
+									<Badge good={/^complete/.test(job.status || '')} warn={needsAttention(job)}>{job.status || 'unknown'}</Badge>
+									<small>{job.items.length} {job.items.length === 1 ? 'course' : 'courses'} · {job.attempts} {job.attempts === 1 ? 'attempt' : 'attempts'}</small>
+								</summary>
 								<Facts items={{
 									'Transaction': job.transaction_id,
 									'Status': job.status,
@@ -275,9 +291,9 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 										<Tags aria-hidden="true" />Repair missing tags
 									</Button>
 								))}
-							</Card>
+							</details>
 						))}
-					</div>
+					</details>
 				)}
 				{hook.reconciliation && (
 					<Card title="Missed-payment reconciliation" icon={Database}>
@@ -303,13 +319,13 @@ function PaymentWebhook({ hook, busy, run, refresh }) {
 					</Button>
 					{hook.events.length > 0 && (confirming ? (
 						<>
-							<Button variant="danger-outline" disabled={busy || loading} onClick={async () => {
+							<Button isDestructive disabled={busy || loading} onClick={async () => {
 								if (await run('diagnostics/payment/clear', 'POST', {}, 'Webhook diagnostics cleared.')) confirm(false);
 							}}><Trash2 aria-hidden="true" />Confirm clear</Button>
 							<Button disabled={busy || loading} onClick={() => confirm(false)}>Cancel</Button>
 						</>
 					) : (
-						<Button variant="danger-outline" disabled={busy || loading} onClick={() => confirm(true)}>
+						<Button isDestructive disabled={busy || loading} onClick={() => confirm(true)}>
 							<Trash2 aria-hidden="true" />Clear events
 						</Button>
 					))}

@@ -638,3 +638,81 @@
 	font: 600 13px system-ui;
 	color: var(--ink);
 }
+
+/* Diagnostics: collapsible "Enrolment processing", and each order in it. */
+#oac-admin .payment-diagnostics details.enrolment-jobs {
+	display: block;
+	background: #fff;
+	border: 1px solid var(--edge);
+	border-radius: 12px;
+	padding: 0 16px;
+}
+#oac-admin details.enrolment-jobs > summary,
+#oac-admin details.enrolment-job > summary {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 10px;
+	list-style: none;
+	cursor: pointer;
+}
+#oac-admin details.enrolment-jobs > summary::-webkit-details-marker,
+#oac-admin details.enrolment-job > summary::-webkit-details-marker {
+	display: none;
+}
+#oac-admin details.enrolment-jobs > summary::before,
+#oac-admin details.enrolment-job > summary::before {
+	content: '';
+	flex: none;
+	width: 7px;
+	height: 7px;
+	border-right: 2px solid var(--muted);
+	border-bottom: 2px solid var(--muted);
+	transform: rotate(-45deg);
+	transition: transform 0.15s;
+}
+#oac-admin details.enrolment-jobs[open] > summary::before,
+#oac-admin details.enrolment-job[open] > summary::before {
+	transform: rotate(45deg);
+}
+#oac-admin details.enrolment-jobs > summary {
+	padding: 14px 0;
+}
+#oac-admin details.enrolment-jobs[open] {
+	padding-bottom: 16px;
+}
+#oac-admin .enrolment-count {
+	margin-left: auto;
+	color: var(--muted);
+	font-size: 13px;
+}
+#oac-admin details.enrolment-job {
+	margin-top: 10px;
+	padding: 0 16px;
+}
+#oac-admin details.enrolment-job > summary {
+	padding: 12px 0;
+}
+#oac-admin details.enrolment-job > summary svg {
+	width: 16px;
+	height: 16px;
+	color: var(--accent);
+}
+#oac-admin details.enrolment-job > summary small {
+	margin-left: auto;
+}
+#oac-admin details.enrolment-job[open] {
+	padding-bottom: 16px;
+}
+#oac-admin details.enrolment-job[open] > summary {
+	margin-bottom: 8px;
+	border-bottom: 1px solid var(--edge);
+}
+#oac-admin details.enrolment-job > :not(summary) + :not(summary) {
+	margin-top: 10px;
+}
+#oac-admin summary:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+	border-radius: 4px;
+}
