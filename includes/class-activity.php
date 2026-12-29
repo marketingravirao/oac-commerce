@@ -218,6 +218,7 @@ final class Activity {
 			'students'          => array( 'GET', 'overview' ),
 			'students/activity' => array( 'GET', 'activity' ),
 			'students/sync'     => array( 'POST', 'sync' ),
+			'students/activity/delete' => array( 'POST', 'delete' ),
 		);
 		foreach ( $routes as $path => [ $method, $callback ] ) {
 			register_rest_route( Rest::NS, '/' . $path, array(
@@ -339,16 +340,7 @@ final class Activity {
 	public static function rest_activity( $request ) {
 		self::install();
 		$q = $request->get_query_params();
-		$text = static fn( $key, $max ) => is_string( $q[ $key ] ?? null ) && strlen( $q[ $key ] ) <= $max ? trim( $q[ $key ] ) : '';
-		$events = $q['event'] ?? array();
-		$events = is_string( $events ) ? explode( ',', $events ) : ( is_array( $events ) ? $events : array() );
-		$filter = array(
-			'user_id' => absint( $q['student'] ?? 0 ),
-			'event'   => array_filter( $events, 'is_string' ),
-			'search'  => sanitize_text_field( $text( 'search', 254 ) ),
-			'from'    => $text( 'from', 10 ),
-			'to'      => $text( 'to', 10 ),
-		);
+		$filter = self::filter( $q );
 		$per_page = min( self::EXPORT_LIMIT, max( 1, (int) ( $q['perPage'] ?? 25 ) ) );
 		$page = max( 1, (int) ( $q['page'] ?? 1 ) );
 		$total = self::count( $filter );
@@ -378,6 +370,48 @@ final class Activity {
 			'page'  => $page,
 			'pages' => max( 1, (int) ceil( $total / $per_page ) ),
 		);
+	}
+
+	/** The log filter from request values: student, event (list or comma-separated), search, from, to. */
+	private static function filter( array $q ): array {
+		$text = static fn( $key, $max ) => is_string( $q[ $key ] ?? null ) && strlen( $q[ $key ] ) <= $max ? trim( $q[ $key ] ) : '';
+		$events = $q['event'] ?? array();
+		$events = is_string( $events ) ? explode( ',', $events ) : ( is_array( $events ) ? $events : array() );
+		return array(
+			'user_id' => is_numeric( $q['student'] ?? null ) ? absint( $q['student'] ) : 0,
+			'event'   => array_values( array_filter( $events, 'is_string' ) ),
+			'search'  => sanitize_text_field( $text( 'search', 254 ) ),
+			'from'    => $text( 'from', 10 ),
+			'to'      => $text( 'to', 10 ),
+		);
+	}
+
+	/**
+	 * Delete log entries for good. Body: ids (up to 500 entry ids), or all: true with filter (the same
+	 * fields as the list; an empty filter deletes the whole log). Student accounts are not touched.
+	 */
+	public static function rest_delete( $request ) {
+		global $wpdb;
+		$body = $request->get_json_params();
+		$body = is_array( $body ) ? $body : array();
+		if ( true === ( $body['all'] ?? null ) ) {
+			list( $where, $args ) = self::where( self::filter( is_array( $body['filter'] ?? null ) ? $body['filter'] : array() ) );
+			$sql = 'DELETE FROM ' . self::table() . " WHERE $where";
+			$deleted = $wpdb->query( $args ? $wpdb->prepare( $sql, $args ) : $sql );
+		} else {
+			$ids = is_array( $body['ids'] ?? null ) ? $body['ids'] : array();
+			$ids = array_values( array_unique( array_filter( $ids, static fn( $id ) => is_int( $id ) && $id > 0 ) ) );
+			if ( ! $ids || count( $ids ) > 500 ) {
+				return new \WP_Error( 'oac_invalid', 'Choose the log entries to delete (up to 500 at a time).', array( 'status' => 400 ) );
+			}
+			$deleted = $wpdb->query( $wpdb->prepare(
+				'DELETE FROM ' . self::table() . ' WHERE id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ')', $ids
+			) );
+		}
+		if ( false === $deleted ) {
+			return new \WP_Error( 'oac_write_failed', 'The log entries could not be deleted. Please try again.', array( 'status' => 500 ) );
+		}
+		return array( 'result' => 'deleted', 'count' => (int) $deleted );
 	}
 
 	/** Send one student to HighLevel now. */

@@ -862,7 +862,31 @@
 #oac-admin .oac-event { display: inline-flex; align-items: center; gap: 5px; }
 #oac-admin .badge:has(.oac-event):before { display: none; }
 #oac-admin .oac-event svg.lucide { width: 13px; height: 13px; }
-#oac-admin .oac-log td:first-child { width: 36px; padding-right: 0; }
+#oac-admin .oac-log :is(td, th).oac-pick { width: 40px; padding-right: 0; }
+#oac-admin .oac-log :is(td, th).oac-pick + :is(td, th) { width: 36px; padding-inline: 4px 0; }
+#oac-admin .oac-log input[type='checkbox'] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+#oac-admin .oac-log tr.picked td { background: #f5f4ff; }
+#oac-admin .oac-bulk {
+	margin: 0 16px 14px;
+	padding: 10px 12px 10px 16px;
+	background: #fff5f6;
+	border: 1px solid #f1c9cf;
+	border-radius: 10px;
+	gap: 10px;
+}
+#oac-admin .oac-bulk strong { color: #861a29; font-weight: 600; }
+#oac-admin .oac-text-button {
+	border: 0;
+	background: none;
+	padding: 0;
+	font: inherit;
+	font-weight: 550;
+	color: var(--accent);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+}
+#oac-admin .oac-bulk .btn.danger svg.lucide { color: #fff; }
 #oac-admin .oac-expand { border: 0; background: none; padding: 4px; border-radius: 6px; cursor: pointer; color: var(--muted); display: grid; }
 #oac-admin .oac-expand:hover { background: #eef0f6; color: var(--ink); }
 #oac-admin .oac-log tr.open td { border-bottom-color: transparent; background: #fafbfd; }

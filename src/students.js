@@ -32,6 +32,7 @@ import {
 	Link2,
 	Unlink,
 	Inbox,
+	Trash2,
 } from 'lucide-react';
 import { Badge, Button, Menu, Modal } from './ui';
 
@@ -564,7 +565,7 @@ function query(filter, page, perPage) {
 	return p.toString();
 }
 
-function Activity({ request, labels, openStudent, nonce }) {
+function Activity({ request, labels, openStudent, nonce, run, busy, changed }) {
 	const [events, setEvents] = useState([]);
 	const [typed, setTyped] = useState('');
 	const [search, setSearch] = useState('');
@@ -573,13 +574,39 @@ function Activity({ request, labels, openStudent, nonce }) {
 	const [page, setPage] = useState(1);
 	const [open, setOpen] = useState(null);
 	const [exporting, setExporting] = useState(false);
+	const [picked, pick] = useState([]); // Entry ids ticked on any page.
+	const [everything, setEverything] = useState(false); // Every entry matching the filters.
+	const [confirming, confirm] = useState(false);
 	useEffect(() => {
 		const t = setTimeout(() => setSearch(typed.trim()), 300);
 		return () => clearTimeout(t);
 	}, [typed]);
 	const filter = { events, search, from, to };
-	useEffect(() => setPage(1), [JSON.stringify(filter)]);
+	useEffect(() => {
+		setPage(1);
+		pick([]);
+		setEverything(false);
+	}, [JSON.stringify(filter)]);
 	const log = useActivity(request, filter, page, 25, nonce);
+	const pageIds = log.rows.map((r) => r.id);
+	const pageTicked = pageIds.length > 0 && pageIds.every((id) => picked.includes(id));
+	const tick = (ids, on) => {
+		setEverything(false);
+		pick((now) => (on ? [...new Set([...now, ...ids])] : now.filter((id) => !ids.includes(id))));
+	};
+	const chosen = everything ? log.total : picked.length;
+	const filtered = events.length || search || from || to;
+	const remove = async () => {
+		const body = everything ? { all: true, filter: { event: events, search, from, to } } : { ids: picked };
+		const words = plural(chosen, 'log entry', 'log entries');
+		if (await run('students/activity/delete', 'POST', body, words + ' deleted.')) {
+			pick([]);
+			setEverything(false);
+			confirm(false);
+			setPage(1);
+			changed();
+		}
+	};
 	const range = (days) => {
 		if (days === '') {
 			setFrom('');
@@ -657,6 +684,25 @@ function Activity({ request, labels, openStudent, nonce }) {
 					</button>
 				)}
 			</div>
+			{chosen > 0 && (
+				<div className="line spread oac-bulk" role="region" aria-label="Selected log entries">
+					<div className="line">
+						<strong>{everything ? 'All ' + plural(log.total, 'matching entry', 'matching entries') + ' selected' : plural(picked.length, 'entry', 'entries') + ' selected'}</strong>
+						{!everything && pageTicked && log.total > picked.length && (
+							<button className="oac-text-button" onClick={() => setEverything(true)}>
+								Select all {log.total} {filtered ? 'matching ' : ''}entries
+							</button>
+						)}
+					</div>
+					<div className="line">
+						<Button onClick={() => (pick([]), setEverything(false))}>Clear selection</Button>
+						<Button isDestructive disabled={busy} onClick={() => confirm(true)}>
+							<Trash2 aria-hidden="true" />
+							Delete {everything ? 'all ' + log.total : picked.length}
+						</Button>
+					</div>
+				</div>
+			)}
 			{log.error && (
 				<Notice status="error" isDismissible={false}>
 					{log.error}
@@ -666,6 +712,15 @@ function Activity({ request, labels, openStudent, nonce }) {
 				<table className="oac-log">
 					<thead>
 						<tr>
+							<th className="oac-pick">
+								<input
+									type="checkbox"
+									aria-label="Select all entries on this page"
+									checked={pageTicked || everything}
+									disabled={!pageIds.length}
+									onChange={(e) => tick(pageIds, e.target.checked)}
+								/>
+							</th>
 							<th aria-label="Expand" />
 							<th>When</th>
 							<th>Event</th>
@@ -676,7 +731,16 @@ function Activity({ request, labels, openStudent, nonce }) {
 					</thead>
 					<tbody>
 						{log.rows.map((row) => (
-							<LogRow key={row.id} row={row} labels={labels} open={open === row.id} toggle={() => setOpen(open === row.id ? null : row.id)} openStudent={openStudent} />
+							<LogRow
+								key={row.id}
+								row={row}
+								labels={labels}
+								open={open === row.id}
+								toggle={() => setOpen(open === row.id ? null : row.id)}
+								openStudent={openStudent}
+								ticked={everything || picked.includes(row.id)}
+								tick={(on) => tick([row.id], on)}
+							/>
 						))}
 					</tbody>
 				</table>
@@ -705,15 +769,45 @@ function Activity({ request, labels, openStudent, nonce }) {
 					</Button>
 				</div>
 			</footer>
+			{confirming && (
+				<Modal title={'Delete ' + plural(chosen, 'log entry', 'log entries') + '?'} onRequestClose={() => confirm(false)}>
+					<p>
+						{everything && !filtered
+							? 'This deletes the whole activity log.'
+							: everything
+							? 'This deletes every entry that matches your filters, on every page.'
+							: 'This deletes the ticked entries.'}{' '}
+						They are removed for good and cannot be restored. Student accounts, their details and HighLevel are not
+						changed, and new activity keeps being recorded.
+					</p>
+					<div className="line">
+						<Button isDestructive disabled={busy} onClick={remove}>
+							<Trash2 aria-hidden="true" />
+							{busy ? 'Deleting…' : 'Delete ' + plural(chosen, 'entry', 'entries')}
+						</Button>
+						<Button disabled={busy} onClick={() => confirm(false)}>
+							Cancel
+						</Button>
+					</div>
+				</Modal>
+			)}
 		</div>
 	);
 }
 
-function LogRow({ row, labels, open, toggle, openStudent }) {
+function LogRow({ row, labels, open, toggle, openStudent, ticked, tick }) {
 	const entries = Object.entries(row.data || {});
 	return (
 		<>
-			<tr className={open ? 'open' : undefined}>
+			<tr className={[open && 'open', ticked && 'picked'].filter(Boolean).join(' ') || undefined}>
+				<td className="oac-pick">
+					<input
+						type="checkbox"
+						aria-label={'Select ' + (labels[row.event] || row.event) + ' for ' + (row.email || 'unknown') + ' at ' + when(row.at)}
+						checked={ticked}
+						onChange={(e) => tick(e.target.checked)}
+					/>
+				</td>
 				<td>
 					{entries.length > 0 && (
 						<button className="oac-expand" aria-expanded={open} aria-label={open ? 'Hide details' : 'Show details'} onClick={toggle}>
@@ -748,6 +842,7 @@ function LogRow({ row, labels, open, toggle, openStudent }) {
 			</tr>
 			{open && (
 				<tr className="oac-log-detail">
+					<td />
 					<td />
 					<td colSpan={5}>
 						<dl>
@@ -917,7 +1012,15 @@ export default function StudentsPage({ data, run, busy, request }) {
 				{tab === 'students' ? (
 					<Students data={data} openStudent={openStudent} sync={sync} busy={busy} />
 				) : (
-					<Activity request={request} labels={data.events} openStudent={openStudent} nonce={nonce} />
+					<Activity
+						request={request}
+						labels={data.events}
+						openStudent={openStudent}
+						nonce={nonce}
+						run={run}
+						busy={busy}
+						changed={() => setNonce((n) => n + 1)}
+					/>
 				)}
 			</div>
 			{current && (

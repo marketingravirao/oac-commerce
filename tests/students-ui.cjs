@@ -86,7 +86,8 @@ const logRows = [
 					if (q.get('student')) rows = rows.filter((r) => String(r.user) === q.get('student'));
 					if (q.get('event')) rows = rows.filter((r) => q.get('event').split(',').includes(r.event));
 					if (q.get('search')) rows = rows.filter((r) => r.email.includes(q.get('search')));
-					return Promise.resolve({ rows, total: rows.length, page: 1, pages: 1 });
+					const all = !q.get('event') && !q.get('search') && !q.get('from');
+					return Promise.resolve({ rows, total: all ? 40 : rows.length, page: 1, pages: all ? 2 : 1 });
 				}
 				return Promise.resolve(overview);
 			};
@@ -153,8 +154,36 @@ const logRows = [
 		await page.evaluate(() => [...document.querySelectorAll('[role=tab]')].find((b) => b.innerText.includes('Activity log')).click());
 		await page.waitForSelector('.oac-log tbody tr');
 		let log = await text();
-		check(log.includes('5 events') && log.includes('Sign-in refused: email not found') && log.includes('No account') && log.includes('198.51.100.4'), 'log rows');
+		check(log.includes('40 events') && log.includes('Sign-in refused: email not found') && log.includes('No account') && log.includes('198.51.100.4'), 'log rows');
 		check(log.includes('http_400: Phone is invalid'), 'failure summary');
+		// Bulk: tick two, confirm.
+		const boxes = await page.$$('.oac-log tbody input[type=checkbox]');
+		await boxes[0].click();
+		await boxes[2].click();
+		await page.waitForSelector('.oac-bulk');
+		check((await page.$eval('.oac-bulk', (el) => el.innerText)).includes('2 entries selected'), 'selection bar counts ticked entries');
+		check(await page.$eval('.oac-bulk .btn.danger', (b) => getComputedStyle(b).backgroundColor === 'rgb(173, 36, 53)'), 'button uses the red danger style');
+		await page.click('.oac-bulk .btn.danger');
+		await page.waitForSelector('.sheet');
+		check((await page.$eval('.sheet', (el) => el.innerText)).includes('Delete 2 log entries?'), 'confirmation names the count');
+		if (shots) await page.screenshot({ path: path.join(shots, 'students-delete.png') });
+		await page.evaluate(() => [...document.querySelectorAll('.sheet button')].find((b) => b.innerText.includes('Delete 2 entries')).click());
+		await page.waitForFunction(() => calls.some((c) => c.path === '/oac-commerce/v1/students/activity/delete'));
+		check(await page.evaluate(() => JSON.stringify(calls.find((c) => c.path.endsWith('/activity/delete')).data.ids) === '[9,7]'), 'sends the ticked ids');
+		await page.waitForFunction(() => !document.querySelector('.oac-bulk'));
+		// Whole page, then every matching entry.
+		await page.click('.oac-log thead input[type=checkbox]');
+		await page.waitForFunction(() => [...document.querySelectorAll('.oac-text-button')].some((b) => b.innerText.includes('Select all 40')));
+		await page.evaluate(() => [...document.querySelectorAll('.oac-text-button')].find((b) => b.innerText.includes('Select all 40')).click());
+		await page.waitForFunction(() => document.querySelector('.oac-bulk').innerText.includes('All 40 matching entries selected'));
+		if (shots) await page.screenshot({ path: path.join(shots, 'students-select-all.png') });
+		await page.click('.oac-bulk .btn.danger');
+		await page.waitForSelector('.sheet');
+		check((await page.$eval('.sheet', (el) => el.innerText)).includes('whole activity log'), 'no filters: warns it is the whole log');
+		await page.evaluate(() => [...document.querySelectorAll('.sheet button')].find((b) => b.innerText.includes('Delete 40 entries')).click());
+		await page.waitForFunction(() => calls.filter((c) => c.path.endsWith('/activity/delete')).length === 2);
+		check(await page.evaluate(() => { const d = calls.filter((c) => c.path.endsWith('/activity/delete'))[1].data; return d.all === true && !d.ids && Array.isArray(d.filter.event); }), 'all matching sends the filter, not ids');
+		await page.waitForFunction(() => !document.querySelector('.sheet'));
 		await page.click('.oac-log .oac-expand');
 		await page.waitForSelector('.oac-log-detail');
 		check((await page.$eval('.oac-log-detail', (el) => el.innerText)).includes('Tab'), 'row expands to all details');

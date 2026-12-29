@@ -21,6 +21,8 @@ class Wpdb {
 	public function esc_like( $text ) { return addcslashes( $text, '_%\\' ); }
 	public function prepare( $sql, $args ) { $this->queries[] = array( $sql, $args ); return $sql; }
 	public function get_var( $sql ) { return '3'; }
+	public $deleted = array();
+	public function query( $sql ) { $this->deleted[] = array( $sql, end( $this->queries )[1] ?? null ); return 4; }
 	public function get_results( $sql ) {
 		return array( (object) array( 'id' => 31, 'created_at' => '2026-12-29 10:23:50', 'user_id' => 6096, 'email' => 'academic@oac.test', 'event' => 'details_saved',
 			'data' => json_encode( array( 'name' => '<script>x</script>', 'terms' => true, 'changed' => array( 'name', 'phone' ) ) ), 'ip' => '203.0.113.9' ) );
@@ -113,4 +115,25 @@ check( array( 'details_saved', 5000, 0 ) === $args, 'export capped at 5000 rows;
 $row = $out['rows'][0];
 check( 3 === $out['total'] && 1 === $out['pages'] && 'Ananya' === $row['name'] && ! $row['gone'], 'rows carry the student name' );
 check( array( 'name' => '<script>x</script>', 'terms' => true, 'changed' => array( 'name', 'phone' ) ) === $row['data'] && 1798539830 === $row['at'], 'data decoded for the page (React escapes it); time as UTC timestamp' );
+// REST: bulk delete.
+class Body {
+	public $b;
+	public function __construct( $b ) { $this->b = $b; }
+	public function get_json_params() { return $this->b; }
+}
+eval( 'class WP_Error { public $code; public function __construct( $code ) { $this->code = $code; } }' );
+$out = Activity::rest_delete( new Body( array( 'ids' => array( 5, 5, 9, '7', -1, 2.5 ) ) ) );
+list( $sql, $args ) = end( $wpdb->deleted );
+check( str_contains( $sql, 'WHERE id IN (%d,%d)' ) && array( 5, 9 ) === $args && 4 === $out['count'], 'ticked entries removed by id only' );
+check( Activity::rest_delete( new Body( array( 'ids' => array() ) ) ) instanceof \WP_Error
+	&& Activity::rest_delete( new Body( array( 'ids' => range( 1, 501 ) ) ) ) instanceof \WP_Error
+	&& Activity::rest_delete( new Body( array( 'all' => 'yes' ) ) ) instanceof \WP_Error, 'nothing chosen, too many, or "all" not exactly true: refused' );
+$count = count( $wpdb->deleted );
+Activity::rest_delete( new Body( array( 'all' => true, 'filter' => array( 'event' => array( 'not_found' ), 'from' => '2026-12-01', 'search' => 'x' ) ) ) );
+list( $sql, $args ) = end( $wpdb->deleted );
+check( $count + 1 === count( $wpdb->deleted ) && str_contains( $sql, 'WHERE 1=1 AND event IN (%s) AND email LIKE %s AND created_at >= %s' )
+	&& array( 'not_found', '%x%', '2026-11-30 18:30:00' ) === $args, 'all matching: same filter as the list, prepared' );
+Activity::rest_delete( new Body( array( 'all' => true ) ) );
+check( str_ends_with( end( $wpdb->deleted )[0], 'wp_oac_student_log WHERE 1=1' ), 'all with no filter clears the log' );
+
 echo "PASS: $checks student activity checks.\n";
